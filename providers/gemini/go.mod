@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/ChristopherDavenport/openresponses v0.0.23
-	google.golang.org/genai v1.77.0
+	google.golang.org/genai v1.80.0
 )
 
 require (
