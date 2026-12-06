@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Dependencies: `github.com/gorilla/websocket` is required at the commit
+  that fixes GO-2026-6278 (a weak random source for WebSocket mask keys),
+  above v1.5.3, which `google.golang.org/genai` pulls in and which no
+  tagged release fixes. Consumers of this module were resolving the
+  vulnerable version; dax already carries the fix.
+
 ## v0.0.22 - 2026-11-16
 
 - Behaviour change: a response Gemini cuts with finish reason

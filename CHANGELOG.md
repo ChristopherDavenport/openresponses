@@ -5,6 +5,14 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- providers/gemini requires `github.com/gorilla/websocket` at the commit
+  that fixes GO-2026-6278 (a weak random source for WebSocket mask
+  keys), above the v1.5.3 that `google.golang.org/genai` requires and
+  that no tagged release fixes, so every consumer of the provider gets
+  the fix rather than each pinning it on its own.
+
 ## v0.0.22 - 2026-11-16
 
 - providers/PLAN.md rule 11: an adapter that continues a response the
