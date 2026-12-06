@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.23 - 2026-12-06
 
 - Dependencies: `github.com/gorilla/websocket` is required at the commit
   that fixes GO-2026-6278 (a weak random source for WebSocket mask keys),
