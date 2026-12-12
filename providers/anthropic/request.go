@@ -93,11 +93,15 @@ func pausedTurn(item openresponses.Item) bool {
 	return ok && (block == "server_tool_use" || block == "mcp_tool_use" || strings.HasSuffix(block, "_tool_result"))
 }
 
-// providerSlugs are the slugs of the other adapters in this repository.
-// A request member under one is a setting for a provider this adapter
-// cannot honour, and an input item or content part under one is that
-// provider's own (see [foreign]).
-var providerSlugs = []string{"gemini.", "chatcompletions."}
+// providerSlugs are the slugs of the other providers docs/extensions.md
+// section 1.6 names: the other adapters in this repository, and
+// claudecli., the provider that runs the claude CLI, kept in its own
+// repository, whose transcript items (claudecli.session and the like) a
+// session carries when it moves off that provider. A request member
+// under one is a setting for a provider this adapter cannot honour, and
+// an input item or content part under one is that provider's own (see
+// [foreign]).
+var providerSlugs = []string{"gemini.", "chatcompletions.", "claudecli."}
 
 // foreign reports whether an item or content part type carries another
 // provider's slug (docs/extensions.md section 1.6). Such an item is that

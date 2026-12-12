@@ -102,8 +102,8 @@ kind, as PLAN rule 8 and docs/extensions.md section 1.5 say:
   ...) is `invalid_request` with `code: invalid_value` and `param` the
   member's name, rather than overriding the mapping. Whether Claude
   takes the field is the API's to say.
-- A member under another adapter's slug, `gemini.` or
-  `chatcompletions.`, is `invalid_request` with `code:
+- A member under another provider's slug, `gemini.`,
+  `chatcompletions.` or `claudecli.`, is `invalid_request` with `code:
   unsupported_parameter` and `param` the member's name: it is a setting
   for a provider this one cannot honour.
 - A shared `openresponses-experimental.` member at the top level is not
@@ -168,7 +168,8 @@ the adapter never fetches it and never passes it to Claude as a URL.
 
 Left out of the request, the documented exception to dropping nothing
 (docs/extensions.md section 1.6): an input item or content part under
-another provider's slug, `gemini.` or `chatcompletions.`, wherever it
+another provider's slug, `gemini.`, `chatcompletions.` or
+`claudecli.` (the claude CLI provider's transcript items), wherever it
 sits, in a message of any role or in a function output. It is that
 provider's record of its own output, such as Gemini's `executableCode`,
 which Claude cannot read, and refusing it would fail every request

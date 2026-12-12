@@ -134,7 +134,8 @@ Gemini as a file URI.
 
 Left out of the request, the documented exception to dropping nothing
 (docs/extensions.md section 1.6): an input item or content part under
-another provider's slug, `anthropic.` or `chatcompletions.`, wherever
+another provider's slug, `anthropic.`, `chatcompletions.` or
+`claudecli.` (the claude CLI provider's transcript items), wherever
 it sits, in a message of any role or in a function output. It is that
 provider's record of its own output, such as Claude's
 `redacted_thinking` or `server_tool_use` blocks, which Gemini cannot
@@ -161,8 +162,8 @@ Gemini caches implicitly, so the key has nothing to name. `metadata` becomes
 Vertex AI labels, which the Gemini API rejects.
 
 Unknown top-level request members are read by kind (PLAN.md rule 8).
-A member under another provider's slug, `anthropic.` or
-`chatcompletions.`, is a setting meant for a provider this adapter
+A member under another provider's slug, `anthropic.`,
+`chatcompletions.` or `claudecli.`, is a setting meant for a provider this adapter
 cannot honour, and is `invalid_request` with `code:
 unsupported_parameter` and `param` naming the member. A member under
 `gemini.` is a provider parameter; none is defined yet, so each is

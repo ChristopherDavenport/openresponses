@@ -80,9 +80,12 @@ func WithProviderSlugs(slugs ...string) AdapterOption {
 	}
 }
 
-// providerSlugs are the providers this library has adapters for, the
-// slugs docs/extensions.md section 1.6 calls provider slugs.
-var providerSlugs = []string{"anthropic", "gemini", "chatcompletions"}
+// providerSlugs are the slugs docs/extensions.md section 1.6 calls
+// provider slugs: the providers this library has adapters for, and
+// claudecli, the provider that runs the claude CLI, kept in its own
+// repository, whose transcript items (claudecli.session and the like) a
+// session carries when it moves off that provider.
+var providerSlugs = []string{"anthropic", "gemini", "chatcompletions", "claudecli"}
 
 // foreign reports whether name, a slug without its dot, names a provider
 // other than those the upstream accepts. Nothing is foreign until

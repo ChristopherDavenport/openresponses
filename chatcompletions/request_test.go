@@ -365,6 +365,7 @@ func TestEncodeErrors(t *testing.T) {
 		{"system image after a foreign part", openresponses.Request{Input: openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{&openresponses.UnknownContent{Type: "gemini.thought"}, &openresponses.InputImage{ImageURL: "https://x/a.png"}}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
 		{"previous response", openresponses.Request{PreviousResponseID: "resp_1"}, openresponses.CodePreviousResponseNotFound, "previous_response_id"},
 		{"another provider's member", openresponses.Request{Extra: map[string]any{"anthropic.top_k": 5}}, openresponses.CodeUnsupportedParameter, "anthropic.top_k"},
+		{"the claude CLI provider's member", openresponses.Request{Extra: map[string]any{"claudecli.session_id": "s"}}, openresponses.CodeUnsupportedParameter, "claudecli.session_id"},
 		{"another provider's member, sorted first", openresponses.Request{Extra: map[string]any{"top_k": 5, "gemini.b": 1, "anthropic.a": 1}}, openresponses.CodeUnsupportedParameter, "anthropic.a"},
 	}
 	for _, tc := range cases {
@@ -391,14 +392,18 @@ func TestEncodeForeignSlug(t *testing.T) {
 		openresponses.UserMessage(&openresponses.InputText{Text: "Run it"}, part("anthropic.tool_reference")),
 		&openresponses.Message{Role: openresponses.RoleAssistant, Content: openresponses.Contents{&openresponses.OutputText{Text: "a"}, part("gemini.thought")}},
 		item("anthropic.redacted_thinking"),
+		item("claudecli.session"),
 		&openresponses.FunctionCall{CallID: "c1", Name: "run", Arguments: `{}`},
 		item("gemini.executable_code"),
+		item("claudecli.rate_limit"),
 		&openresponses.FunctionCallOutput{CallID: "c1", Output: openresponses.FunctionCallOutputData{Parts: openresponses.Contents{
 			&openresponses.InputText{Text: "1"}, part("anthropic.tool_reference"),
 		}}},
 		openresponses.UserMessage(part("gemini.thought")),
+		openresponses.UserMessage(part("claudecli.thing")),
 		&openresponses.Message{Role: openresponses.RoleAssistant, Content: openresponses.Contents{part("anthropic.tool_reference")}},
 		openresponses.AssistantText("Done"),
+		item("claudecli.compact_boundary"),
 	}})
 	sameJSON(t, body["messages"], `[
 		{"role":"user","content":"Run it"},

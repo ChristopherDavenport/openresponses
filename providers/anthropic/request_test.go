@@ -682,6 +682,7 @@ func TestEncodeExtra(t *testing.T) {
 	}{
 		{"another provider", map[string]any{"gemini.thinking_config": map[string]any{}}, openresponses.CodeUnsupportedParameter, "gemini.thinking_config"},
 		{"chat completions", map[string]any{"chatcompletions.n": 2}, openresponses.CodeUnsupportedParameter, "chatcompletions.n"},
+		{"claude cli", map[string]any{"claudecli.session_id": "s"}, openresponses.CodeUnsupportedParameter, "claudecli.session_id"},
 		{"a mapped field", map[string]any{"anthropic.max_tokens": 10}, openresponses.CodeInvalidValue, "anthropic.max_tokens"},
 		{"no field", map[string]any{"anthropic.": 1}, openresponses.CodeInvalidValue, "anthropic."},
 	}
@@ -822,14 +823,18 @@ func TestEncodeForeignSlug(t *testing.T) {
 	p, err := encodeRequest(openresponses.Request{Input: openresponses.Items{
 		&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{part("gemini.thought")}},
 		openresponses.UserMessage(&openresponses.InputText{Text: "Run it"}, part("gemini.thought")),
+		item("claudecli.session"),
 		item("gemini.executable_code"),
 		&openresponses.FunctionCall{CallID: "toolu_1", Name: "run", Arguments: `{}`},
 		item("chatcompletions.note"),
+		item("claudecli.rate_limit"),
 		&openresponses.FunctionCallOutput{CallID: "toolu_1", Output: openresponses.FunctionCallOutputData{Parts: openresponses.Contents{
 			&openresponses.InputText{Text: "1"}, part("gemini.code_execution_result"),
 		}}},
 		openresponses.UserMessage(part("chatcompletions.thing")),
+		openresponses.UserMessage(part("claudecli.thing")),
 		openresponses.AssistantText("Done"),
+		item("claudecli.compact_boundary"),
 		openresponses.UserText("Thanks"),
 	}}, defaults)
 	if err != nil {

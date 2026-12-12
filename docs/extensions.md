@@ -210,8 +210,16 @@ A configured pass-through:
   onto a provider decides, as above, and an upstream that does not stamp
   its reasoning items needs its own back.
 
-In this library the provider slugs are those of its three adapters:
-`anthropic.`, `gemini.` and `chatcompletions.`. The pass-through is
+In this library the provider slugs are those of its three adapters,
+`anthropic.`, `gemini.` and `chatcompletions.`, and `claudecli.`, the
+slug of the provider that runs the user's installed `claude` CLI (kept
+in its own repository), whose transcript items (`claudecli.session`,
+`claudecli.rate_limit`, `claudecli.compact_boundary`) a session carries
+when it moves off that provider. Each adapter knows every one of them
+and leaves out items under any but its own. A provider added later is
+added to each adapter's list: until then an adapter that maps onto a
+provider refuses its items, and the pass-through forwards them, as
+above for a slug that names no provider. The pass-through is
 `ClientAdapter`, and `WithProviderSlugs` names the slugs its upstream
 accepts.
 

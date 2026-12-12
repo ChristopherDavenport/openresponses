@@ -316,6 +316,7 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 			item("anthropic.redacted_thinking"),
 			item("gemini.executable_code"),
 			item("chatcompletions.note"),
+			item("claudecli.session"),
 			item("acme.thing"),
 			item("openresponses-experimental.note"),
 			reasoning("anthropic"),
@@ -324,6 +325,7 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 			reasoning(""),
 			&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&InputText{Text: "1"}, part("gemini.code_execution_result")}}},
 			UserMessage(part("gemini.thought")),
+			UserMessage(part("claudecli.rate_limit")),
 		}
 	}
 	// summary names each item the upstream received: its type, a
@@ -370,9 +372,10 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 	}{
 		{"no option", nil, []string{
 			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
-			"chatcompletions.note", "acme.thing", "openresponses-experimental.note",
+			"chatcompletions.note", "claudecli.session", "acme.thing", "openresponses-experimental.note",
 			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
+			"message claudecli.rate_limit",
 		}},
 		{"accepts none", []AdapterOption{WithProviderSlugs()}, []string{
 			"message input_text", "acme.thing", "openresponses-experimental.note", "reasoning",
@@ -387,6 +390,10 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 			"acme.thing", "openresponses-experimental.note",
 			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
+		}},
+		{"claude cli", []AdapterOption{WithProviderSlugs("claudecli")}, []string{
+			"message input_text", "claudecli.session", "acme.thing", "openresponses-experimental.note", "reasoning",
+			"function_call_output input_text", "message claudecli.rate_limit",
 		}},
 	}
 	for _, call := range adapterCalls {
@@ -428,6 +435,7 @@ func TestClientAdapterProviderMembers(t *testing.T) {
 		{"other provider's member", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Extra: map[string]any{"gemini.cached_content": "c"}}, "gemini.cached_content"},
 		{"member when accepting none", []AdapterOption{WithProviderSlugs()}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, "anthropic.top_k"},
 		{"other provider's tool", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Tools: tool("gemini.google_search")}, "tools[0].type"},
+		{"the claude CLI provider's member", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Extra: map[string]any{"claudecli.session_id": "s"}}, "claudecli.session_id"},
 		{"own member", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, ""},
 		{"own tool", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Tools: tool("anthropic.web_search_20260209")}, ""},
 		{"member of no provider", []AdapterOption{WithProviderSlugs()}, Request{Extra: map[string]any{"acme.trace": "t", "openresponses-experimental.x": 1}}, ""},

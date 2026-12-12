@@ -60,10 +60,14 @@ func encodeRequest(req openresponses.Request, thinking Thinking) ([]*genai.Conte
 	return contents, cfg, nil
 }
 
-// providerSlugs are the slugs of the providers this repository has
-// adapters for, including this one. A top-level request member under one
-// of them is a setting for that provider (PLAN.md rule 8).
-var providerSlugs = []string{"anthropic.", "chatcompletions.", slug}
+// providerSlugs are the slugs of the providers docs/extensions.md
+// section 1.6 names, including this one: the adapters in this
+// repository, and claudecli., the provider that runs the claude CLI,
+// kept in its own repository, whose transcript items (claudecli.session
+// and the like) a session carries when it moves off that provider. A
+// top-level request member under one of them is a setting for that
+// provider (PLAN.md rule 8).
+var providerSlugs = []string{"anthropic.", "chatcompletions.", "claudecli.", slug}
 
 // checkExtra applies PLAN.md rule 8 to the request's unknown top-level
 // members. One under another provider's slug is meant for a provider
