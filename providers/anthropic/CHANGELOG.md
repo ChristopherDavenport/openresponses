@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Behaviour change
+
+- **Breaking.** One issuer rule replaces the list of other providers'
+  slugs (docs/extensions.md sections 1.5, 1.6 and 4). Every
+  `anthropic.*` item (`anthropic.redacted_thinking`, server-side tool
+  blocks) and `anthropic.*` citation annotation now carries
+  `"openresponses-experimental.issuer": "anthropic"`, as reasoning
+  already did.
+- **Breaking.** On input, an item or content part another issuer
+  stamped is left out, under any slug, `anthropic.` too; an unstamped
+  one under a slug other than `anthropic.` or
+  `openresponses-experimental.` (`gemini.`, `claudecli.`, `acme.`) is
+  refused as `unsupported_parameter` naming its `type`, where a known
+  provider's slug used to be left out.
+- **Breaking.** A reasoning item with no issuer is no longer replayed
+  as a thinking block: it is left out, summary too. Only reasoning
+  stamped `anthropic` (any variant) sends its signature.
+- **Breaking.** A request member under any slug other than
+  `anthropic.` or `openresponses-experimental.` is refused by name, not
+  only the known providers' slugs: `agentsession.turn` and the like,
+  dropped (or forwarded under `WithExtra`) before, are now
+  `unsupported_parameter`.
+
 ## v0.0.22 - 2026-11-16
 
 - Behaviour change: a turn Claude paused (`pause_turn`) that is still

@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Behaviour change
+
+- **Breaking.** One issuer rule replaces the list of providers' slugs
+  (docs/extensions.md sections 1.5, 1.6 and 4). Every `gemini.*` item
+  (`gemini.executable_code`, `gemini.code_execution_result`) now
+  carries `"openresponses-experimental.issuer": "gemini"`, as
+  reasoning already did.
+- **Breaking.** On input, an item or content part another issuer
+  stamped is left out, under any slug, `gemini.` too; an unstamped one
+  under a slug other than `gemini.` or `openresponses-experimental.`
+  (`anthropic.`, `claudecli.`, `acme.`) is refused as
+  `unsupported_parameter` naming its `type`, where a known provider's
+  slug used to be left out.
+- Reasoning issuers compare by their `<issuer>` part: a `gemini/<variant>`
+  item now sends its summary and signature, where it was left out.
+- **Breaking.** A request member under any slug other than `gemini.`
+  or `openresponses-experimental.` is refused by name, not only the
+  known providers' slugs: `agentsession.turn` and the like, dropped
+  before, are now `unsupported_parameter`.
+
+### Dependencies
+
+- `golang.org/x/net` v0.64.0 (was v0.62.0), which fixes
+  GO-2026-7052 (CPU use in `httputil.ReverseProxy` forwarding many
+  trailers), reachable through `google.golang.org/genai`; with it
+  `golang.org/x/crypto` v0.60.0.
+
 ## v0.0.23 - 2026-12-06
 
 - Dependencies: `github.com/gorilla/websocket` is required at the commit

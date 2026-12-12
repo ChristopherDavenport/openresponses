@@ -10,13 +10,14 @@ import (
 	"github.com/ChristopherDavenport/openresponses/streamtest"
 )
 
-// TestEncodeExtraMembers pins PLAN.md rule 8: a top-level member under
-// another provider's slug is a setting this adapter cannot honour, a
+// TestEncodeExtraMembers pins PLAN.md rule 8 and docs/extensions.md
+// section 1.5: a top-level member under any slug other than gemini. and
+// the shared one is a setting this adapter cannot honour, a
 // gemini.* member is a provider parameter (none is defined yet), a
 // shared member the adapter does not implement is ignored, and any other
 // member is dropped unless forwarding is on.
 func TestEncodeExtraMembers(t *testing.T) {
-	refused := []string{"anthropic.thinking", "chatcompletions.top_k", "gemini.top_k"}
+	refused := []string{"anthropic.thinking", "chatcompletions.top_k", "claudecli.session_id", "gemini.top_k", "agentsession.turn"}
 	for _, name := range refused {
 		t.Run(name, func(t *testing.T) {
 			req := hello()
@@ -26,7 +27,7 @@ func TestEncodeExtraMembers(t *testing.T) {
 		})
 	}
 	req := hello()
-	req.Extra = map[string]any{"openresponses-experimental.future": true, "top_k": 3, "agentsession.turn": "t1"}
+	req.Extra = map[string]any{"openresponses-experimental.future": true, "top_k": 3}
 	encode(t, req)
 }
 

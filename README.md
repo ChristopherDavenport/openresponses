@@ -141,10 +141,13 @@ from an upstream 429) to the HTTP response and the error payload.
 streaming adapter into a pull-shaped `iter.Seq2` for in-process use,
 `client.AsAdapter()` serves a remote server as an `Adapter` (so a proxy,
 fallback chain or fan-out composes through one interface, WebSocket
-downstream included; it refuses `sidecar:` media, and given
-`WithProviderSlugs`, the providers its upstream accepts, it leaves out
-other providers' extension items, as
-[docs/extensions.md](docs/extensions.md) sections 1.7 and 1.6 say), and the
+downstream included; it refuses `sidecar:` media, as
+[docs/extensions.md](docs/extensions.md) section 1.7 says, and given
+`WithIssuer`, who stands behind the upstream, and `WithAcceptedIssuers`,
+whose records it also takes, it leaves out every other issuer's records
+and stamps the upstream's own with its issuer, as sections 1.6 and 4
+say), `ItemIssuer`, `StampItem` and `ForeignRecord` read, write and
+apply the issuer of a provider's own records, and the
 `UnsupportedStreaming` and
 `UnsupportedCompaction` types can be embedded to decline what you do not
 implement. `NewResponse(req)` builds a

@@ -190,7 +190,7 @@ func TestStreamReasoning(t *testing.T) {
 		t.Fatalf("output = %d items", len(out))
 	}
 	rs, ok := out[0].(*openresponses.ReasoningItem)
-	if !ok || rs.Content.Text() != "Think hard." || len(rs.Summary) != 0 || rs.EncryptedContent != "" {
+	if !ok || rs.Content.Text() != "Think hard." || len(rs.Summary) != 0 || rs.EncryptedContent != "" || rs.Issuer() != "chatcompletions" {
 		t.Fatalf("reasoning = %+v", out[0])
 	}
 	if out[1].(*openresponses.Message).Text() != "Answer." {

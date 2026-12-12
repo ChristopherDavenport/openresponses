@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -280,7 +281,7 @@ func TestClientAdapterSidecarMedia(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(call.name+"/"+tc.name, func(t *testing.T) {
 				client, seen := captureUpstream(t)
-				err := call.call(testContext(t), client.AsAdapter(WithProviderSlugs("anthropic")), Items{UserText("hi"), tc.item})
+				err := call.call(testContext(t), client.AsAdapter(WithAcceptedIssuers("anthropic")), Items{UserText("hi"), tc.item})
 				var oerr *Error
 				if !errors.As(err, &oerr) || oerr.Type != ErrorTypeInvalidRequest || oerr.Code != CodeInvalidValue || oerr.Param != tc.param || !contains(oerr.Message, "sidecar: reference") {
 					t.Fatalf("err = %v, want invalid_request/invalid_value on %s naming the sidecar: reference", err, tc.param)
@@ -294,17 +295,22 @@ func TestClientAdapterSidecarMedia(t *testing.T) {
 }
 
 // TestClientAdapterForeignSlug pins docs/extensions.md section 1.6 (and
-// section 4's rule 2) for a pass-through: the caller names the slugs its
-// upstream accepts, and items, content parts and reasoning under any
-// other provider's slug are left out; naming none filters every
-// provider's. Without the option the adapter cannot know its upstream
-// and forwards everything, as before. Shared and non-provider slugs
-// pass unchanged, and the caller's input is not changed.
+// section 4's rule 2) for a pass-through: the caller names the upstream's
+// issuer and the issuers it accepts, and an item, content part or
+// reasoning item another issuer stamped is left out, as is unstamped
+// reasoning that carries encrypted_content; accepting none leaves out
+// every stamped record. Unconfigured, the adapter cannot know its
+// upstream and forwards everything. Unstamped slugged records and shared
+// ones pass unchanged, and the caller's input is not changed.
 func TestClientAdapterForeignSlug(t *testing.T) {
-	part := func(typ string) Content {
-		return &UnknownContent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
+	raw := func(typ, issuer string) json.RawMessage {
+		if issuer == "" {
+			return json.RawMessage(`{"type":"` + typ + `"}`)
+		}
+		return json.RawMessage(`{"type":"` + typ + `","openresponses-experimental.issuer":"` + issuer + `"}`)
 	}
-	item := func(typ string) Item { return &UnknownItem{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)} }
+	part := func(typ, issuer string) Content { return &UnknownContent{Type: typ, Raw: raw(typ, issuer)} }
+	item := func(typ, issuer string) Item { return &UnknownItem{Type: typ, Raw: raw(typ, issuer)} }
 	reasoning := func(issuer string) Item {
 		r := &ReasoningItem{ID: "rs_" + issuer, Summary: Contents{}, EncryptedContent: "c2ln"}
 		r.SetIssuer(issuer)
@@ -312,18 +318,24 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 	}
 	input := func() Items {
 		return Items{
-			UserMessage(&InputText{Text: "hi"}, part("anthropic.tool_reference"), part("gemini.thought")),
-			item("anthropic.redacted_thinking"),
-			item("gemini.executable_code"),
-			item("chatcompletions.note"),
-			item("acme.thing"),
-			item("openresponses-experimental.note"),
+			UserMessage(&InputText{Text: "hi"}, part("anthropic.tool_reference", "anthropic"), part("gemini.thought", "gemini")),
+			item("anthropic.redacted_thinking", "anthropic"),
+			item("gemini.executable_code", "gemini"),
+			item("chatcompletions.note", "chatcompletions"),
+			item("claudecli.session", "claudecli"),
+			item("acme.thing", ""),
+			item("openresponses-experimental.note", ""),
 			reasoning("anthropic"),
 			reasoning("anthropic/other"),
 			reasoning("gemini"),
+			reasoning("openrouter"),
+			reasoning("openrouter/v1"),
 			reasoning(""),
-			&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&InputText{Text: "1"}, part("gemini.code_execution_result")}}},
-			UserMessage(part("gemini.thought")),
+			&ReasoningItem{ID: "rs_summary", Summary: Contents{&SummaryText{Text: "s"}}},
+			&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&InputText{Text: "1"}, part("gemini.code_execution_result", "gemini")}}},
+			UserMessage(part("gemini.thought", "gemini")),
+			UserMessage(part("claudecli.rate_limit", "claudecli")),
+			UserMessage(part("acme.part", "")),
 		}
 	}
 	// summary names each item the upstream received: its type, a
@@ -369,24 +381,48 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 		want []string
 	}{
 		{"no option", nil, []string{
-			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
-			"chatcompletions.note", "acme.thing", "openresponses-experimental.note",
-			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
+			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking@anthropic", "gemini.executable_code@gemini",
+			"chatcompletions.note@chatcompletions", "claudecli.session@claudecli", "acme.thing", "openresponses-experimental.note",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
+			"message claudecli.rate_limit", "message acme.part",
 		}},
-		{"accepts none", []AdapterOption{WithProviderSlugs()}, []string{
+		{"accepts none", []AdapterOption{WithAcceptedIssuers()}, []string{
 			"message input_text", "acme.thing", "openresponses-experimental.note", "reasoning",
-			"function_call_output input_text",
+			"function_call_output input_text", "message acme.part",
 		}},
-		{"anthropic", []AdapterOption{WithProviderSlugs("anthropic")}, []string{
-			"message input_text anthropic.tool_reference", "anthropic.redacted_thinking", "acme.thing", "openresponses-experimental.note",
-			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning", "function_call_output input_text",
+		{"anthropic", []AdapterOption{WithAcceptedIssuers("anthropic")}, []string{
+			"message input_text anthropic.tool_reference", "anthropic.redacted_thinking@anthropic", "acme.thing", "openresponses-experimental.note",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning", "function_call_output input_text", "message acme.part",
 		}},
-		{"a router for both", []AdapterOption{WithProviderSlugs("anthropic.", "gemini")}, []string{
-			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
+		{"a router for both", []AdapterOption{WithAcceptedIssuers("anthropic.", "gemini")}, []string{
+			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking@anthropic", "gemini.executable_code@gemini",
 			"acme.thing", "openresponses-experimental.note",
 			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
+			"function_call_output input_text gemini.code_execution_result", "message gemini.thought", "message acme.part",
+		}},
+		{"claude cli", []AdapterOption{WithAcceptedIssuers("claudecli")}, []string{
+			"message input_text", "claudecli.session@claudecli", "acme.thing", "openresponses-experimental.note",
+			"reasoning", "function_call_output input_text", "message claudecli.rate_limit", "message acme.part",
+		}},
+		// The upstream's own issuer: its records are forwarded, every other
+		// issuer's left out.
+		{"issuer", []AdapterOption{WithIssuer("openrouter")}, []string{
+			"message input_text", "acme.thing", "openresponses-experimental.note",
+			"reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
+			"function_call_output input_text", "message acme.part",
+		}},
+		{"issuer and an accepted provider", []AdapterOption{WithIssuer("openrouter"), WithAcceptedIssuers("anthropic")}, []string{
+			"message input_text anthropic.tool_reference", "anthropic.redacted_thinking@anthropic", "acme.thing", "openresponses-experimental.note",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
+			"function_call_output input_text", "message acme.part",
+		}},
+		{"empty issuer is unconfigured", []AdapterOption{WithIssuer("")}, []string{
+			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking@anthropic", "gemini.executable_code@gemini",
+			"chatcompletions.note@chatcompletions", "claudecli.session@claudecli", "acme.thing", "openresponses-experimental.note",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
+			"message claudecli.rate_limit", "message acme.part",
 		}},
 	}
 	for _, call := range adapterCalls {
@@ -410,11 +446,135 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 	}
 }
 
+// TestClientAdapterIssuer pins WithIssuer on output (docs/extensions.md
+// section 4): every reasoning item the upstream returns with no issuer,
+// and every item, content part and annotation under the issuer's slug,
+// is stamped, in Create, Compact and each streamed event that carries an
+// item or a response. A record the upstream stamped keeps its own, and
+// one under another slug stays unstamped. Without the option nothing is
+// stamped.
+func TestClientAdapterIssuer(t *testing.T) {
+	const unstamped = `{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"c2ln"}`
+	const stamped = `{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":"c2ln","openresponses-experimental.issuer":"anthropic"}`
+	const message = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hi","annotations":[{"type":"openrouter.loc"}]},{"type":"openrouter.part"}]}`
+	const own = `{"type":"openrouter.note","id":"n_1"}`
+	const other = `{"type":"acme.note","id":"n_2"}`
+	response := func(output string) string {
+		return `{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m","output":[` + output + `]}`
+	}
+	all := unstamped + "," + stamped + "," + message + "," + own + "," + other
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case r.URL.Path == "/responses/compact":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"cmp_1","object":"response.compaction","created_at":1,"output":[`+unstamped+`,`+stamped+`],"usage":null}`)
+		case body.Stream:
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, ev := range []string{
+				`{"type":"response.created","sequence_number":0,"response":` + response(unstamped) + `}`,
+				`{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":` + unstamped + `}`,
+				`{"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":` + unstamped + `}`,
+				`{"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":` + stamped + `}`,
+				`{"type":"response.completed","sequence_number":4,"response":` + response(all) + `}`,
+			} {
+				var head struct {
+					Type string `json:"type"`
+				}
+				_ = json.Unmarshal([]byte(ev), &head)
+				_, _ = io.WriteString(w, "event: "+head.Type+"\ndata: "+ev+"\n\n")
+			}
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, response(all))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	issuers := func(items Items) []string {
+		var out []string
+		for _, it := range items {
+			switch it := it.(type) {
+			case *ReasoningItem, *UnknownItem:
+				out = append(out, ItemIssuer(it))
+			case *Message:
+				for _, c := range it.Content {
+					if t, ok := c.(*OutputText); ok {
+						for _, ann := range t.Annotations {
+							out = append(out, AnnotationIssuer(ann))
+						}
+						continue
+					}
+					out = append(out, ContentIssuer(c))
+				}
+			}
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		opts []AdapterOption
+		own  string // the issuer an unstamped record of the upstream's ends with
+	}{
+		{"no option", nil, ""},
+		{"openrouter", []AdapterOption{WithIssuer("openrouter")}, "openrouter"},
+		{"empty", []AdapterOption{WithIssuer("")}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testContext(t)
+			a := NewClient(upstream.URL).AsAdapter(tc.opts...)
+			want := []string{tc.own, "anthropic"}
+			wantAll := []string{tc.own, "anthropic", tc.own, tc.own, tc.own, ""}
+
+			resp, err := a.Create(ctx, Request{Model: "m", Input: Items{UserText("x")}})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if got := issuers(resp.Output); !slices.Equal(got, wantAll) {
+				t.Errorf("Create issuers = %q, want %q", got, wantAll)
+			}
+
+			compact, err := a.Compact(ctx, CompactRequest{Model: "m", Input: Items{UserText("x")}})
+			if err != nil {
+				t.Fatalf("Compact: %v", err)
+			}
+			if got := issuers(compact.Output); !slices.Equal(got, want) {
+				t.Errorf("Compact issuers = %q, want %q", got, want)
+			}
+
+			var got []string
+			err = a.CreateStream(ctx, Request{Model: "m", Input: Items{UserText("x")}}, EventSinkFunc(func(ev StreamEvent) error {
+				switch e := ev.(type) {
+				case *ResponseCreatedEvent:
+					got = append(got, "created "+strings.Join(issuers(e.Response.Output), ","))
+				case *OutputItemAddedEvent:
+					got = append(got, "added "+strings.Join(issuers(Items{e.Item}), ","))
+				case *OutputItemDoneEvent:
+					got = append(got, "done "+strings.Join(issuers(Items{e.Item}), ","))
+				case *ResponseCompletedEvent:
+					got = append(got, "completed "+strings.Join(issuers(e.Response.Output), ","))
+				}
+				return nil
+			}))
+			if err != nil {
+				t.Fatalf("CreateStream: %v", err)
+			}
+			wantEvents := []string{"created " + tc.own, "added " + tc.own, "done " + tc.own, "done anthropic", "completed " + strings.Join(wantAll, ",")}
+			if !slices.Equal(got, wantEvents) {
+				t.Errorf("stream = %q, want %q", got, wantEvents)
+			}
+		})
+	}
+}
+
 // TestClientAdapterProviderMembers pins docs/extensions.md section 1.5
 // for a pass-through: once configured, a request member or tool under a
-// provider's slug the upstream does not accept is refused naming it,
-// and nothing is sent. Its own providers' members and tools, and any
-// other member, are forwarded; unconfigured, everything is.
+// slug that is not the upstream's issuer, an accepted issuer or the
+// shared one is refused naming it, and nothing is sent. The others are
+// forwarded; unconfigured, everything is.
 func TestClientAdapterProviderMembers(t *testing.T) {
 	tool := func(typ string) Tools {
 		return Tools{&UnknownTool{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}}
@@ -425,12 +585,15 @@ func TestClientAdapterProviderMembers(t *testing.T) {
 		req   Request
 		param string // "" when the request is forwarded
 	}{
-		{"other provider's member", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Extra: map[string]any{"gemini.cached_content": "c"}}, "gemini.cached_content"},
-		{"member when accepting none", []AdapterOption{WithProviderSlugs()}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, "anthropic.top_k"},
-		{"other provider's tool", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Tools: tool("gemini.google_search")}, "tools[0].type"},
-		{"own member", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, ""},
-		{"own tool", []AdapterOption{WithProviderSlugs("anthropic")}, Request{Tools: tool("anthropic.web_search_20260209")}, ""},
-		{"member of no provider", []AdapterOption{WithProviderSlugs()}, Request{Extra: map[string]any{"acme.trace": "t", "openresponses-experimental.x": 1}}, ""},
+		{"other provider's member", []AdapterOption{WithAcceptedIssuers("anthropic")}, Request{Extra: map[string]any{"gemini.cached_content": "c"}}, "gemini.cached_content"},
+		{"member when accepting none", []AdapterOption{WithAcceptedIssuers()}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, "anthropic.top_k"},
+		{"other provider's tool", []AdapterOption{WithAcceptedIssuers("anthropic")}, Request{Tools: tool("gemini.google_search")}, "tools[0].type"},
+		{"unclaimed slug's member", []AdapterOption{WithAcceptedIssuers("anthropic")}, Request{Extra: map[string]any{"acme.trace": "t"}}, "acme.trace"},
+		{"member beside the issuer", []AdapterOption{WithIssuer("openrouter")}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, "anthropic.top_k"},
+		{"accepted member", []AdapterOption{WithAcceptedIssuers("anthropic")}, Request{Extra: map[string]any{"anthropic.top_k": 5}}, ""},
+		{"accepted tool", []AdapterOption{WithAcceptedIssuers("anthropic")}, Request{Tools: tool("anthropic.web_search_20260209")}, ""},
+		{"the issuer's own member", []AdapterOption{WithIssuer("openrouter/v1")}, Request{Extra: map[string]any{"openrouter.provider": "p"}}, ""},
+		{"shared member", []AdapterOption{WithAcceptedIssuers()}, Request{Extra: map[string]any{"openresponses-experimental.x": 1, "top_k": 2}}, ""},
 		{"unconfigured", nil, Request{Extra: map[string]any{"gemini.cached_content": "c"}, Tools: tool("gemini.google_search")}, ""},
 	}
 	for _, tc := range cases {
@@ -455,7 +618,7 @@ func TestClientAdapterProviderMembers(t *testing.T) {
 	}
 	t.Run("Compact", func(t *testing.T) {
 		client, seen := captureUpstream(t)
-		_, err := client.AsAdapter(WithProviderSlugs("anthropic")).Compact(testContext(t), CompactRequest{Model: "m", Extra: map[string]any{"gemini.x": 1}})
+		_, err := client.AsAdapter(WithAcceptedIssuers("anthropic")).Compact(testContext(t), CompactRequest{Model: "m", Extra: map[string]any{"gemini.x": 1}})
 		var oerr *Error
 		if !errors.As(err, &oerr) || oerr.Param != "gemini.x" || len(*seen) != 0 {
 			t.Fatalf("err = %v, seen %d", err, len(*seen))
@@ -464,17 +627,17 @@ func TestClientAdapterProviderMembers(t *testing.T) {
 }
 
 // TestClientAdapterForeignAnnotation covers an annotation on output_text
-// under a provider's slug the upstream does not accept: it is left out
-// with the part kept, as section 1.6 leaves out such a part. Others stay,
-// and an unconfigured adapter keeps them all.
+// stamped by an issuer the upstream does not accept: it is left out with
+// the part kept, as section 1.6 leaves out such a part. Others stay, and
+// an unconfigured adapter keeps them all.
 func TestClientAdapterForeignAnnotation(t *testing.T) {
-	ann := func(typ string) Annotation {
-		return &UnknownAnnotation{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
+	ann := func(typ, issuer string) Annotation {
+		return StampAnnotation(&UnknownAnnotation{Type: typ}, issuer)
 	}
 	input := func() Items {
 		return Items{&Message{Role: RoleAssistant, Content: Contents{
-			&OutputText{Text: "a", Annotations: Annotations{ann("anthropic.char_location"), ann("gemini.grounding"), ann("acme.note")}},
-			&OutputText{Text: "b", Annotations: Annotations{ann("anthropic.char_location")}},
+			&OutputText{Text: "a", Annotations: Annotations{ann("anthropic.char_location", "anthropic"), ann("gemini.grounding", "gemini"), ann("acme.note", "")}},
+			&OutputText{Text: "b", Annotations: Annotations{ann("anthropic.char_location", "anthropic")}},
 		}}}
 	}
 	cases := []struct {
@@ -482,7 +645,7 @@ func TestClientAdapterForeignAnnotation(t *testing.T) {
 		opts []AdapterOption
 		want string
 	}{
-		{"gemini", []AdapterOption{WithProviderSlugs("gemini")}, `[["gemini.grounding","acme.note"],[]]`},
+		{"gemini", []AdapterOption{WithAcceptedIssuers("gemini")}, `[["gemini.grounding","acme.note"],[]]`},
 		{"unconfigured", nil, `[["anthropic.char_location","gemini.grounding","acme.note"],["anthropic.char_location"]]`},
 	}
 	for _, tc := range cases {
@@ -526,9 +689,9 @@ func TestClientAdapterForeignAnnotation(t *testing.T) {
 // takes.
 func TestClientAdapterEmptiedOutput(t *testing.T) {
 	client, seen := captureUpstream(t)
-	_, _ = client.AsAdapter(WithProviderSlugs()).Create(testContext(t), Request{Model: "m", Input: Items{
+	_, _ = client.AsAdapter(WithAcceptedIssuers()).Create(testContext(t), Request{Model: "m", Input: Items{
 		&FunctionCall{CallID: "c", Name: "f", Arguments: "{}"},
-		&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&UnknownContent{Type: "gemini.thought", Raw: json.RawMessage(`{"type":"gemini.thought"}`)}}}},
+		&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&UnknownContent{Type: "gemini.thought", Raw: json.RawMessage(`{"type":"gemini.thought","openresponses-experimental.issuer":"gemini"}`)}}}},
 	}})
 	var items []map[string]json.RawMessage
 	if len(*seen) != 1 || json.Unmarshal((*seen)[0], &items) != nil || len(items) != 2 {

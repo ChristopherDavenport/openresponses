@@ -17,7 +17,7 @@ as in RFC 2119.
 | Extension | Placement | Issues | Verdict |
 | --- | --- | --- | --- |
 | [Unknown members are kept](#13-unknown-members-are-kept) | every object | #53, #56 | general rule |
-| [Items under another provider's slug](#16-adapters-and-items-under-a-providers-slug) | input items, content parts | agentturn#285 | general rule |
+| [A provider's own records](#16-a-providers-own-records) | items, content parts, annotations | agentturn#285 | general rule |
 | [`sidecar:` media references](#17-media-held-in-a-session-store) | image, file and video URLs | agentturn#284 | general rule |
 | [A trailing assistant turn](#18-adapters-and-a-trailing-assistant-turn) | the end of `input` | #77 | general rule |
 | [`openresponses-experimental.effort`](#3-reasoning-effort-above-xhigh) | request `reasoning` | #51 | in the set |
@@ -113,107 +113,136 @@ kinds of extension member on a request:
    not dropping a field silently in the sense of
    [PLAN rule 3](../providers/PLAN.md), because each shared member
    defines a fallback that the specification's own fields carry.
-3. **Members under a provider's slug:** members under the adapter's own
+3. **Members under any other slug:** members under the adapter's own
    slug are provider parameters, defined in its README. A member under
-   another provider's slug is refused with `invalid_request`, with
-   `param` set to the member's name. That is the case rule 3 is for: a
+   any other slug that is not a shared one is refused with
+   `invalid_request`, with `param` set to the member's name, without a
+   list of which slugs name providers. That is the case rule 3 is for: a
    setting meant for one provider that this one cannot honour. A tool
-   under another provider's slug is such a setting too, and is refused
-   with `invalid_request` naming its `type`.
+   under such a slug is a setting too, and is refused with
+   `invalid_request` naming its `type`.
 
 Any other unknown top-level member is treated as PLAN rule 8 says. An
-input item or content part under a provider's slug is not a request
-member; 1.6 says what an adapter does with one.
+input item, content part or annotation is not a request member; 1.6
+says what an adapter does with one.
 
-### 1.6 Adapters and items under a provider's slug
+### 1.6 A provider's own records
 
-**Gap.** An input item or content part whose `type` carries a
-provider's slug (`anthropic.redacted_thinking`,
-`gemini.executable_code`) is that provider's record of its own output.
-It reaches another provider's adapter whenever a transcript moves
-between providers, the case section 4 meets for reasoning. The
-specification says that clients should be prepared to meet unknown
-item types, and says nothing of what a server that maps onto a
-provider does with one. Refusing it fails every request after such a
-move, and sending it hands a provider a shape it does not define.
+**Gap.** Some records in a transcript are a provider's own: what only it
+can read, such as signed or encrypted reasoning, redacted thinking and
+the items and content parts it defines under its slug
+(`anthropic.redacted_thinking`, `gemini.executable_code`). They reach
+another provider's adapter whenever a transcript moves between
+providers. The specification says that clients should be prepared to
+meet unknown item types, and says nothing of what a server that maps
+onto a provider does with one, or of how it tells another provider's
+record from its own. Refusing such a record fails every request after
+the move, sending it hands a provider a shape or a signature it cannot
+read, and guessing its origin from its type needs every adapter to know
+every other provider.
 
-**Rule.** An adapter that receives an input item, or a content part,
-whose type carries another provider's slug MUST NOT send it to its
-provider and MUST NOT refuse the request for it. It leaves the item
-out, and its README says so. Refusal stays the rule for request members
-under another provider's slug (1.5).
+**Rule.** The record says whose it is.
 
-An item that carries content rather than a signature, such as a code
+- **Writers.** A provider MUST stamp every item, content part and
+  annotation that is its own record with
+  `openresponses-experimental.issuer`, `<issuer>` or
+  `<issuer>/<variant>` as section 4 defines it, `<issuer>` being the
+  slug its extensions are defined under. That covers its reasoning
+  (section 4) and every record under its slug. It MUST NOT stamp a
+  record of the specification's own types that another provider reads
+  as it is, such as a message's text or a function call.
+- **Its own issuer.** An adapter sends a record to its provider only
+  when the record's issuer is its own, comparing the `<issuer>` parts;
+  the `<variant>` is the issuer's to read.
+- **Another issuer.** A record stamped with any other issuer MUST NOT
+  be sent to the provider, and MUST NOT make the adapter refuse the
+  request. The adapter leaves it out, or, for a record that carries
+  content, MAY send a text rendering in its place (below). Its README
+  says which.
+- **No issuer, under a slug.** An item, content part or annotation
+  under a slug that is not the adapter's own and not a shared slug
+  (1.2), that carries no issuer, was claimed by nobody: the adapter
+  cannot tell whether it carries meaning the provider must see, and
+  refuses it as [PLAN rule 3](../providers/PLAN.md) says, with `param`
+  naming its `type`, whatever its slug. One under the adapter's own slug
+  is its provider's and is sent, or refused when malformed.
+- **No issuer, reasoning.** A reasoning item with no issuer replays no
+  signed state: its `encrypted_content` is not sent. Its summary MAY go
+  as text (section 4, rule 3).
+
+No adapter keeps a list of other providers or their slugs; the issuer on
+the record is the whole test. Refusal stays the rule for a request
+member or tool under another slug (1.5).
+
+A record that carries content rather than a signature, such as a code
 execution result or a web search result, is part of what the model was
 told, and leaving it out changes what the next model is asked. For such
-an item an adapter MAY send a text rendering of its content in its
+a record an adapter MAY send a text rendering of its content in its
 place, as its provider's own text, instead of leaving it out. Its README
-says which items it renders and how, and which it leaves out. An item
+says which records it renders and how, and which it leaves out. A record
 that carries only a signature or redacted reasoning has nothing to
 render and is left out.
 
-This is section 4's second reader rule applied to whole items: there an
-adapter leaves out a reasoning item another issuer signed, or sends its
-summary as text. The details:
+The details:
 
-- The rule holds wherever the part sits: in a message of any role and
-  in a function call output.
+- The rule holds wherever the record sits: an item, a part in a message
+  of any role or in a function call output, an annotation on
+  `output_text` (Claude's citation locations), where the annotation is
+  left out and the part kept.
 - A message whose every part is left out is not sent. A function call
   output is still sent without the part, since its call needs an
   answer.
-- The adapter leaves the item out of what it sends to its provider,
+- The adapter leaves the record out of what it sends to its provider,
   and not out of the request it was given. The caller's input, a stored
-  response and a session record keep the item as 1.3 requires, so a
-  later request to the provider that wrote it sends it again.
+  response and a session record keep it as 1.3 requires, so a later
+  request to the provider that wrote it sends it again.
 - Nothing in a response says what was left out or rendered; the
   specification has no member for it. The README is where a caller
-  learns which items an adapter leaves out and which it renders.
-- An item under the adapter's own slug is its provider's and is sent,
-  or refused when it is malformed. An item under a slug that names no
-  provider the adapter knows of (`acme.`, a harness's slug) is not
-  covered: the adapter cannot tell whether it carries meaning the
-  provider must see, and refuses it as PLAN rule 3 says.
+  learns which records an adapter leaves out and which it renders.
 
 **Pass-through adapters.** An adapter that speaks Open Responses to an
-upstream has no provider of its own: its provider is whatever stands
-behind the upstream, which the request does not say. It learns its
-provider's slugs from whoever configures it, who names the slugs the
-upstream accepts. An upstream that is an Open Responses server over one
-provider's adapter accepts that provider's slug. A server that routes
-each model to its own adapter accepts the slug of each, since the
+upstream has no issuer of its own: its provider is whatever stands
+behind the upstream, which the request does not say. Whoever configures
+it names the upstream's issuer and the issuers whose records the
+upstream also takes. An upstream that is an Open Responses server over
+one provider's adapter takes that provider's issuer. A server that
+routes each model to its own adapter takes the issuer of each, since the
 adapter it routes to applies this rule again. An upstream that is a
-provider's own API accepts none, and is configured with an empty list.
+provider's own API takes its own issuer and no other.
 
 A pass-through that has not been configured cannot know its provider,
-and forwards every item as given. Leaving items out on a guess would
-break the setup this library ships for proxies: an Open Responses
-server over the Claude adapter, reached through a pass-through, needs
-Claude's signed reasoning and its `anthropic.` blocks back (section 4).
+and forwards every record as given. Leaving records out on a guess would
+break the setup this library ships for proxies: an Open Responses server
+over the Claude adapter, reached through a pass-through, needs Claude's
+signed reasoning and its `anthropic.` blocks back (section 4).
 
 A configured pass-through:
 
-- MUST leave out an input item or content part under a provider's slug
-  it was not given, as above, an annotation on `output_text` under such
-  a slug (Claude's citation locations, which another upstream refuses as
-  an unknown type), keeping the part, and a reasoning item whose
-  `openresponses-experimental.issuer` names such a provider, as section
-  4's second reader rule says. It compares the issuer's `<issuer>`
-  part, and leaves the comparison of the whole string to the adapter
-  behind the upstream.
-- MUST refuse a request member or tool under a provider's slug it was
-  not given, as 1.5 says, with `param` naming the member or the tool's
-  `type`, before anything reaches the upstream. Unconfigured, it
-  forwards them.
-- Forwards unchanged an item under a slug that names no provider, a
-  shared one, and a reasoning item that names no issuer. Refusing those
-  would be deciding for an upstream it cannot see: the adapter that maps
-  onto a provider decides, as above, and an upstream that does not stamp
-  its reasoning items needs its own back.
+- MUST leave out an item, content part or annotation stamped with an
+  issuer it was not given, as above, and a reasoning item with no issuer
+  that carries `encrypted_content`, whose signed state nobody claimed.
+  It compares `<issuer>` parts.
+- MUST refuse a request member or tool under a slug that is not one of
+  its issuers and not a shared slug, as 1.5 says, with `param` naming
+  the member or the tool's `type`, before anything reaches the
+  upstream. Unconfigured, it forwards them.
+- Forwards unchanged an unstamped record under a slug, and unstamped
+  reasoning without `encrypted_content`: the adapter behind the upstream
+  decides on them, as above.
+- When told the upstream's issuer, stamps with it what the upstream
+  returns unstamped and is the upstream's own: reasoning items, and
+  items, content parts and annotations under the issuer's slug (section
+  4, Writers). A record the upstream stamped keeps its issuer.
 
-In this library the provider slugs are those of its three adapters:
-`anthropic.`, `gemini.` and `chatcompletions.`. The pass-through is
-`ClientAdapter`, and `WithProviderSlugs` names the slugs its upstream
-accepts.
+In this library each adapter stamps its own records with its issuer:
+`anthropic`, `gemini` and `chatcompletions`; the claude CLI provider
+(kept in its own repository) stamps its transcript items
+(`claudecli.session` and the like) with `claudecli`. The pass-through is
+`ClientAdapter`: `WithIssuer` names who stands behind its upstream and
+`WithAcceptedIssuers` the issuers it also takes. `ItemIssuer`,
+`ContentIssuer` and `AnnotationIssuer` read the member, `StampItem`,
+`StampContent` and `StampAnnotation` write it, and `ForeignRecord` and
+`ForeignMember` state this rule and 1.5's for an adapter.
 
 ### 1.7 Media held in a session store
 
@@ -298,7 +327,7 @@ belong in this document.
 | Extension | Written by | Read by |
 | --- | --- | --- |
 | `openresponses-experimental.effort` | clients (agentturn, dax) | `providers/anthropic` |
-| `openresponses-experimental.issuer` | `providers/anthropic`, `providers/gemini` | both, and `ClientAdapter`, on input; agentturn (#286, #242) |
+| `openresponses-experimental.issuer` | every adapter on its own records (`providers/anthropic`, `providers/gemini`, `chatcompletions`), `ClientAdapter` with `WithIssuer`, the claude CLI provider (`claudecli`) | every adapter and `ClientAdapter` on input (section 1.6); agentturn (#286, #242) |
 | `openresponses-experimental.cache_write_tokens`, `openresponses-experimental.cache_write_tokens_by_ttl` | `providers/anthropic` | agenteval (#68), any price table |
 | `context_length_exceeded` | all three adapters | agentturn's compaction |
 | `insufficient_quota` | all three adapters; `Client` reads a 402 as it | agentturn's retry decision (agentturn#308) |
@@ -358,7 +387,9 @@ moves between providers therefore sends one provider's signature to
 another, which refuses the request. #56 reproduced this live: an
 unsigned reasoning item sent to Claude comes back as a 400.
 
-**Placement.** A member of a `reasoning` output item.
+**Placement.** A member of a `reasoning` output item, and of every other
+item, content part and annotation that is a provider's own record
+(section 1.6).
 
 ```json
 {
@@ -375,43 +406,39 @@ unsigned reasoning item sent to Claude comes back as a 400.
 - `<issuer>` is the slug under which the issuing provider's extensions
   are defined (`anthropic`, `gemini`).
 - `<variant>` is defined by that issuer, for when its own formats
-  differ. Readers compare the whole string.
+  differ. Other readers compare the `<issuer>` part; the issuer reads
+  its variants.
 
 OpenRouter's reasoning `format` (`anthropic-claude-v1`) shows that this
 need exists outside this library.
 
-**Writers.** An adapter that emits a reasoning item with
-`encrypted_content` MUST set the member to its own issuer. A client that
-knows which provider stands behind a Responses API upstream MAY set it
-on items from that upstream. Proxies, stores and session recorders keep
-it as 1.3 requires.
+**Writers.** An adapter MUST set the member to its own issuer on every
+reasoning item it emits, with or without `encrypted_content`, as on
+every record of its own (section 1.6). A client that knows which
+provider stands behind a Responses API upstream SHOULD set it on the
+reasoning that upstream returns with no member: in this library
+`ClientAdapter` does so with `WithIssuer`, keeping a member the upstream
+already set. Proxies, stores and session recorders keep it as 1.3
+requires.
 
 **Readers.** An adapter that receives a reasoning item:
 
-1. **Its own issuer:** it MUST send `encrypted_content` back to its
-   provider, as PLAN rule 5 says.
+1. **Its own issuer** (same `<issuer>` part): it MUST send
+   `encrypted_content` back to its provider, as PLAN rule 5 says.
 2. **Another issuer:** it MUST NOT send `encrypted_content` to its
    provider. It leaves the item out, or sends the item's summary as
-   text, and its README states which. Section 1.6 applies the same rule
-   to items and content parts under another provider's slug.
-3. **No member:** the item is of unknown origin. Sessions recorded
-   before this extension carry no member. Each adapter states in its
-   README whether it replays such items as its own or treats them as
-   foreign; either way it never sends an empty `encrypted_content`,
-   which is never a signature. The format rarely settles it: Claude's
-   `signature` and the base64 of Gemini's `thoughtSignature` are both
-   base64 text, so it can only rule out content that is not in the
-   adapter's own format at all.
+   text, and its README states which. This is section 1.6's rule for a
+   record another issuer stamped.
+3. **No member:** nobody claimed the item. It MUST NOT send its
+   `encrypted_content`, which it cannot tell from another provider's:
+   Claude's `signature` and the base64 of Gemini's `thoughtSignature`
+   are both base64 text. It MAY send the summary as text, or leave the
+   item out, and its README states which.
 
-The Claude adapter replays an item with no member as its own: most
-sessions recorded before this extension are Claude's, and Claude needs
-its thinking blocks within a tool loop. It treats an item as foreign
-when it carries another issuer, any value other than exactly
-`anthropic`, or when its `encrypted_content` is empty, and leaves it
-out. The Gemini adapter treats an item with no member as foreign; its
-README says what it sends in its place. A pass-through adapter, which
-forwards to an Open Responses upstream, applies rule 2 by the provider
-slugs it is configured with, and forwards an item with no member, as
+Records written before this rule carry no member and are read by rule
+3: no stored signature is replayed from them. A transcript recorded
+through an unstamped pass-through is read the same way. A pass-through
+adapter applies rule 2 by the issuers it is configured with, as section
 1.6 says.
 
 **Replaces** the per-adapter stamps proposed in the review of #56

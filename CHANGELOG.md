@@ -5,6 +5,39 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- **Breaking.** One issuer rule for a provider's own records
+  (docs/extensions.md sections 1.5, 1.6 and 4), replacing the lists of
+  other providers' slugs each adapter kept. A provider stamps every
+  item, content part and annotation that is its own record with
+  `openresponses-experimental.issuer`; an adapter sends such a record
+  only when the issuer is its own (by `<issuer>` part), leaves out one
+  another issuer stamped, and refuses one under another slug that no
+  issuer stamped, whatever the slug (so records written before the
+  stamp, such as unstamped `anthropic.` or `claudecli.` items, are now
+  refused rather than left out). A request member or tool under any
+  slug but the adapter's own and the shared one is refused by name.
+  New root helpers: `ItemIssuer`, `ContentIssuer`, `AnnotationIssuer`,
+  `StampItem`, `StampContent`, `StampAnnotation`, `IssuerName`,
+  `SameIssuer`, `TypeSlug`, `ForeignRecord` (with `RecordAction`) and
+  `ForeignMember`.
+- **Breaking.** `ClientAdapter`: `WithProviderSlugs` is replaced by
+  `WithAcceptedIssuers`, the issuers whose records the upstream takes
+  besides its own, and `WithIssuer(issuer)` names who stands behind the
+  upstream. Once either is given, input records another issuer stamped
+  are left out, as is unstamped reasoning carrying `encrypted_content`,
+  and a member or tool under a slug that is none of these issuers' and
+  not shared is refused. With `WithIssuer`, unstamped reasoning and
+  records under the issuer's slug that the upstream returns are stamped
+  (responses, compacted output, streamed events). Unconfigured, it
+  forwards everything as given.
+- **Behaviour change.** chatcompletions stamps the reasoning it returns
+  with issuer `chatcompletions`, leaves out input records another issuer
+  stamped and refuses unstamped ones under another slug, and refuses an
+  `Extra` member under any slug but `chatcompletions.` and the shared
+  one, with or without `WithExtra`.
+
 ## v0.0.23 - 2026-12-06
 
 - providers/gemini requires `github.com/gorilla/websocket` at the commit

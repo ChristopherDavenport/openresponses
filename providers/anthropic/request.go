@@ -93,19 +93,20 @@ func pausedTurn(item openresponses.Item) bool {
 	return ok && (block == "server_tool_use" || block == "mcp_tool_use" || strings.HasSuffix(block, "_tool_result"))
 }
 
-// providerSlugs are the slugs of the other adapters in this repository.
-// A request member under one is a setting for a provider this adapter
-// cannot honour, and an input item or content part under one is that
-// provider's own (see [foreign]).
-var providerSlugs = []string{"gemini.", "chatcompletions."}
-
-// foreign reports whether an item or content part type carries another
-// provider's slug (docs/extensions.md section 1.6). Such an item is that
-// provider's record of its own output, which Claude cannot read, and it
-// is left out of the request rather than refused: a transcript that
-// moves between providers keeps it for the provider it came from.
-func foreign(typ string) bool {
-	return slices.ContainsFunc(providerSlugs, func(s string) bool { return strings.HasPrefix(typ, s) })
+// record applies docs/extensions.md section 1.6 to an input item or
+// content part of type typ stamped by recIssuer. Another issuer's record
+// is left out (skip), never refused: a transcript that moves between
+// providers keeps it for the provider it came from. An unstamped record
+// under a slug that is neither this adapter's nor the shared one is
+// refused with param p.type, as PLAN rule 3 says.
+func record(typ, recIssuer, p string) (skip bool, err error) {
+	switch openresponses.ForeignRecord(issuer, typ, recIssuer) {
+	case openresponses.RecordLeaveOut:
+		return true, nil
+	case openresponses.RecordRefuse:
+		return false, unsupported(p + ".type")
+	}
+	return false, nil
 }
 
 // sidecar returns the error for a media field holding a sidecar:
@@ -157,7 +158,7 @@ func encodeExtra(extra map[string]any, forward bool, p *sdk.MessageNewParams) er
 			fields[field] = extra[key]
 			continue
 		}
-		if foreign(key) {
+		if openresponses.ForeignMember(issuer, key) {
 			return openresponses.InvalidRequest(openresponses.CodeUnsupportedParameter,
 				fmt.Sprintf("%s is a setting for another provider, which the Messages API cannot honour", key), key)
 		}
@@ -600,12 +601,15 @@ func encodeInput(items openresponses.Items) (messages []sdk.MessageParam, system
 					add(roleUser, blocks)
 					continue
 				}
-				// blocks has no entry for a part left out as foreign, so
-				// the error names the part by its place in the content.
+				// blocks has no entry for a part left out as another
+				// issuer's, so the error names the part by its place in
+				// the content.
 				j := 0
 				for k, c := range it.Content {
-					if u, ok := c.(*openresponses.UnknownContent); ok && foreign(u.Type) {
-						continue
+					if u, ok := c.(*openresponses.UnknownContent); ok {
+						if skip, _ := record(u.Type, openresponses.ContentIssuer(u), ""); skip {
+							continue
+						}
 					}
 					if blocks[j].OfText == nil {
 						return nil, nil, -1, unsupported(fmt.Sprintf("%s.content[%d].type", p, k))
@@ -630,8 +634,9 @@ func encodeInput(items openresponses.Items) (messages []sdk.MessageParam, system
 			add(roleUser, []sdk.ContentBlockParamUnion{block})
 		case *openresponses.ReasoningItem:
 			if !replayable(it) {
-				// Claude refuses a thinking block it did not sign; see
-				// replayable.
+				// Claude refuses a thinking block it did not sign, and
+				// reasoning nobody or another issuer claimed is left out
+				// whole; see replayable.
 				continue
 			}
 			// A thinking block is its text and its signature, both returned
@@ -642,9 +647,11 @@ func encodeInput(items openresponses.Items) (messages []sdk.MessageParam, system
 			}
 			add(roleAssistant, []sdk.ContentBlockParamUnion{sdk.NewThinkingBlock(it.EncryptedContent, text)})
 		case *openresponses.UnknownItem:
-			if foreign(it.Type) {
-				// Another provider's item: left out, not refused; see
-				// foreign.
+			skip, err := record(it.Type, openresponses.ItemIssuer(it), p)
+			if err != nil {
+				return nil, nil, -1, err
+			}
+			if skip {
 				continue
 			}
 			block, err := extensionBlock(it.Type, it.Raw)
@@ -723,22 +730,16 @@ func toolResultsFirst(blocks []sdk.ContentBlockParamUnion) []sdk.ContentBlockPar
 }
 
 // replayable reports whether a reasoning item goes back to Claude as a
-// thinking block (docs/extensions.md, section 4). An item this adapter
-// issued does, and so does one with no issuer, as items recorded before
-// the issuer member carry none. An item another issuer stamped does not,
-// and neither does one without encrypted_content, which is never a
-// signature. Claude's signatures and the base64 the Gemini adapter
-// writes cannot be told apart, so an item with no issuer is not
-// otherwise inspected.
+// thinking block (docs/extensions.md, section 4). Only an item this
+// adapter issued (same <issuer> part) with encrypted_content does: that
+// is Claude's signature. An item another issuer stamped, or one with no
+// issuer, is left out whole, summary too: its encrypted_content cannot
+// be told from another provider's (Claude's signatures and the base64
+// the Gemini adapter writes are both base64 text), Claude refuses a
+// thinking block without a signature, and a summary sent as assistant
+// text would put words in Claude's mouth that it never wrote.
 func replayable(it *openresponses.ReasoningItem) bool {
-	if it.EncryptedContent == "" {
-		return false
-	}
-	switch it.Issuer() {
-	case "", issuer:
-		return true
-	}
-	return false
+	return it.EncryptedContent != "" && openresponses.SameIssuer(it.Issuer(), issuer)
 }
 
 // toolUseID returns the id a call_id is sent as. Claude holds tool_use
@@ -808,7 +809,11 @@ func encodeFunctionOutput(out *openresponses.FunctionCallOutput, p string) (sdk.
 				result.Content = append(result.Content, sdk.ToolResultBlockParamContentUnion{OfImage: block.OfImage})
 			}
 		case *openresponses.UnknownContent:
-			if foreign(c.Type) {
+			skip, err := record(c.Type, openresponses.ContentIssuer(c), pp)
+			if err != nil {
+				return sdk.ContentBlockParamUnion{}, err
+			}
+			if skip {
 				continue
 			}
 			block, err := extensionBlock(c.Type, c.Raw)
@@ -847,8 +852,8 @@ func extensionBlock(typ string, raw json.RawMessage) (json.RawMessage, error) {
 
 // encodeBlocks maps message content. Text of any flavour is a text
 // block; images and files become image and document blocks; an
-// anthropic.* part is the block it carries, and another provider's part
-// is left out (see [foreign]).
+// anthropic.* part is the block it carries, and another issuer's part
+// is left out (see [record]).
 //
 // An assistant message's refusal parts are left out (assistant set),
 // whoever wrote them: a refusal's explanation (this adapter's comes from
@@ -886,7 +891,11 @@ func encodeBlocks(contents openresponses.Contents, p string, assistant bool) ([]
 		case *openresponses.InputVideo:
 			return nil, unsupported(pp + ".type")
 		case *openresponses.UnknownContent:
-			if foreign(c.Type) {
+			skip, err := record(c.Type, openresponses.ContentIssuer(c), pp)
+			if err != nil {
+				return nil, err
+			}
+			if skip {
 				continue
 			}
 			block, err := extensionBlock(c.Type, c.Raw)

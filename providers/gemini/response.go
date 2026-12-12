@@ -298,8 +298,10 @@ func (d *decoder) part(p *genai.Part) error {
 }
 
 // extension emits a part the specification has no item for as
-// {"type": "gemini.<kind>", "id", "status", "part": <part>}, the shape
-// the request encoder replays.
+// {"type": "gemini.<kind>", "id", "status", "part": <part>,
+// "openresponses-experimental.issuer": "gemini"}, the shape the request
+// encoder replays, stamped as this adapter's own record
+// (docs/extensions.md section 1.6).
 func (d *decoder) extension(kind string, p *genai.Part) error {
 	if err := d.closeOpen(); err != nil {
 		return err
@@ -314,7 +316,8 @@ func (d *decoder) extension(kind string, p *genai.Part) error {
 		ID     string               `json:"id"`
 		Status openresponses.Status `json:"status"`
 		Part   json.RawMessage      `json:"part"`
-	}{item.Type, item.ID, item.Status, part})
+		Issuer string               `json:"openresponses-experimental.issuer"`
+	}{item.Type, item.ID, item.Status, part, issuer})
 	if err != nil {
 		return err
 	}

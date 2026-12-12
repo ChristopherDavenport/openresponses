@@ -288,6 +288,10 @@ func (d *decoder) delta(dl *delta) error {
 				return err
 			}
 			d.reasoning = r
+			// The reasoning is this adapter's record (docs/extensions.md
+			// section 4); it carries no signed state, but another
+			// adapter must not take it for its own.
+			r.Item().SetIssuer(issuer)
 		}
 		if err := d.reasoning.Text(text); err != nil {
 			return err

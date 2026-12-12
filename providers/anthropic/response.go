@@ -51,9 +51,10 @@ func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, s
 	return d.finish()
 }
 
-// issuer names this adapter as the issuer of the reasoning items it
-// emits, whose encrypted_content is Claude's thinking signature
-// (docs/extensions.md, section 4).
+// issuer names this adapter as the issuer of the records it emits: its
+// reasoning items, whose encrypted_content is Claude's thinking
+// signature, and every anthropic.* item and annotation
+// (docs/extensions.md, sections 1.6 and 4).
 const issuer = "anthropic"
 
 // annotate sets the members the Emitter has no call for on an event's
@@ -313,6 +314,7 @@ func (d *decoder) cite(c sdk.CitationsDeltaCitationUnion) error {
 		return openresponses.ServerError("invalid_upstream_response", "citation: "+err.Error())
 	}
 	fields["type"] = json.RawMessage(strconvQuote(slug + c.Type))
+	fields[openresponses.MemberIssuer] = json.RawMessage(strconvQuote(issuer))
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return err
@@ -362,8 +364,10 @@ func (d *decoder) blockStop() error {
 }
 
 // extension emits a block the specification has no item for as
-// {"type": "anthropic.<block type>", "id", "status", "block": <block>},
-// the shape the request encoder replays.
+// {"type": "anthropic.<block type>", "id", "status", "block": <block>,
+// "openresponses-experimental.issuer": "anthropic"}, the shape the
+// request encoder replays, stamped as this adapter's own record
+// (docs/extensions.md section 1.6).
 func (d *decoder) extension(raw *rawBlock) error {
 	if raw.input.Len() > 0 {
 		input := raw.input.String()
@@ -387,7 +391,8 @@ func (d *decoder) extension(raw *rawBlock) error {
 		ID     string               `json:"id"`
 		Status openresponses.Status `json:"status"`
 		Block  json.RawMessage      `json:"block"`
-	}{item.Type, item.ID, item.Status, block})
+		Issuer string               `json:"openresponses-experimental.issuer"`
+	}{item.Type, item.ID, item.Status, block, issuer})
 	if err != nil {
 		return err
 	}
