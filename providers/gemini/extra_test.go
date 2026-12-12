@@ -16,7 +16,7 @@ import (
 // shared member the adapter does not implement is ignored, and any other
 // member is dropped unless forwarding is on.
 func TestEncodeExtraMembers(t *testing.T) {
-	refused := []string{"anthropic.thinking", "chatcompletions.top_k", "gemini.top_k"}
+	refused := []string{"anthropic.thinking", "chatcompletions.top_k", "claudecli.session_id", "gemini.top_k"}
 	for _, name := range refused {
 		t.Run(name, func(t *testing.T) {
 			req := hello()

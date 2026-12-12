@@ -760,15 +760,19 @@ func TestEncodeForeignSlug(t *testing.T) {
 	contents, cfg, err := encodeRequest(openresponses.Request{Model: "gemini-3-pro", Input: openresponses.Items{
 		&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{part("anthropic.tool_reference")}},
 		openresponses.UserMessage(&openresponses.InputText{Text: "Run it"}, part("anthropic.tool_reference")),
+		item("claudecli.session"),
 		item("anthropic.redacted_thinking"),
 		item("anthropic.server_tool_use"),
 		&openresponses.FunctionCall{CallID: "c1", Name: "run", Arguments: `{}`},
 		item("chatcompletions.note"),
+		item("claudecli.rate_limit"),
 		&openresponses.FunctionCallOutput{CallID: "c1", Output: openresponses.FunctionCallOutputData{Parts: openresponses.Contents{
 			&openresponses.InputText{Text: "1"}, part("anthropic.tool_reference"),
 		}}},
 		openresponses.UserMessage(part("chatcompletions.thing")),
+		openresponses.UserMessage(part("claudecli.thing")),
 		openresponses.AssistantText("Done"),
+		item("claudecli.compact_boundary"),
 	}}, ThinkingAuto)
 	if err != nil {
 		t.Fatalf("encodeRequest: %v", err)

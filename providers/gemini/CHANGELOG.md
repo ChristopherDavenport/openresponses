@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Items and content parts under the claude CLI provider's slug
+  (`claudecli.`) are left out of the request, as other providers' are,
+  instead of refused as unsupported; a request member under it is
+  refused by name. A session that moves from claude-cli to Gemini
+  keeps working.
+- Dependencies: `golang.org/x/net` v0.64.0 (was v0.62.0), which fixes
+  GO-2026-7052 (CPU use in `httputil.ReverseProxy` forwarding many
+  trailers), reachable through `google.golang.org/genai`; with it
+  `golang.org/x/crypto` v0.60.0.
+
 ## v0.0.23 - 2026-12-06
 
 - Dependencies: `github.com/gorilla/websocket` is required at the commit

@@ -252,10 +252,13 @@ func invalid(param, message string) *openresponses.Error {
 	return openresponses.InvalidRequest(openresponses.CodeInvalidValue, message, param)
 }
 
-// providerSlugs are the slugs of the other adapters in this repository.
-// An input item or content part under one is that provider's own, and a
-// request member under one is a setting for that provider.
-var providerSlugs = []string{"anthropic.", "gemini."}
+// providerSlugs are the slugs of the other providers docs/extensions.md
+// section 1.6 names: the other adapters in this repository, and
+// claudecli., the provider that runs the claude CLI, kept in its own
+// repository. An input item or content part under one is that
+// provider's own, and a request member under one is a setting for that
+// provider.
+var providerSlugs = []string{"anthropic.", "gemini.", "claudecli."}
 
 // foreign reports whether an item or content part type carries another
 // provider's slug (docs/extensions.md section 1.6). Such an item is that

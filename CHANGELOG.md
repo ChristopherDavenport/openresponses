@@ -5,6 +5,24 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- Every adapter leaves out the items and content parts of the claude
+  CLI provider (`claudecli.session`, `claudecli.rate_limit`,
+  `claudecli.compact_boundary`, slug `claudecli.`), so a session that
+  moves off that provider no longer fails its next request with an
+  unsupported item (anthropic, gemini) or forwards them upstream
+  (`ClientAdapter`, chatcompletions). A request member under the slug
+  is refused by name. docs/extensions.md section 1.6 names the slug and
+  says a new provider is added to each adapter's list.
+- `WithIssuer(issuer)` on `ClientAdapter`: reasoning the upstream
+  returns with no `openresponses-experimental.issuer` is stamped with
+  it (responses, compacted output, streamed events), so the Claude
+  adapter no longer replays another upstream's `encrypted_content` as
+  its own; with it, input reasoning another issuer stamped is left out
+  unless `WithProviderSlugs` accepts that issuer. Unstamped input is
+  forwarded as before.
+
 ## v0.0.23 - 2026-12-06
 
 - providers/gemini requires `github.com/gorilla/websocket` at the commit

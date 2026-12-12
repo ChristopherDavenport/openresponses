@@ -144,7 +144,10 @@ fallback chain or fan-out composes through one interface, WebSocket
 downstream included; it refuses `sidecar:` media, and given
 `WithProviderSlugs`, the providers its upstream accepts, it leaves out
 other providers' extension items, as
-[docs/extensions.md](docs/extensions.md) sections 1.7 and 1.6 say), and the
+[docs/extensions.md](docs/extensions.md) sections 1.7 and 1.6 say;
+given `WithIssuer`, who stands behind the upstream, it stamps the
+reasoning the upstream returns with that issuer and leaves out reasoning
+another issuer stamped, as section 4 says), and the
 `UnsupportedStreaming` and
 `UnsupportedCompaction` types can be embedded to decline what you do not
 implement. `NewResponse(req)` builds a

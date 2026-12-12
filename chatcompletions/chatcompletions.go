@@ -15,10 +15,10 @@
 // exceptions: reasoning has no standard field, so reasoning items are
 // replayed only into the field [WithReasoningReplay] names;
 // reasoning.summary has no effect; and an input item or content part
-// under another provider's slug (anthropic., gemini.) is left out, as
-// docs/extensions.md section 1.6 says. An image or file whose URL is a
-// sidecar: reference is refused (section 1.7). providers/PLAN.md lists
-// everything else. Compaction is not supported.
+// under another provider's slug (anthropic., gemini., claudecli.) is
+// left out, as docs/extensions.md section 1.6 says. An image or file
+// whose URL is a sidecar: reference is refused (section 1.7).
+// providers/PLAN.md lists everything else. Compaction is not supported.
 //
 // Logprobs are requested only when the request's include names
 // message.output_text.logprobs, as the specification defines it;
@@ -67,8 +67,8 @@ func WithReasoningReplay(field string) Option {
 // WithExtra forwards the request's unknown top-level keys (Extra) into
 // the Chat Completions body, for provider parameters such as top_k or
 // routing preferences. Keys the mapping sets are never overridden. A key
-// under another provider's slug (anthropic., gemini.) is refused with or
-// without this option (docs/extensions.md section 1.5). Any other key a
+// under another provider's slug (anthropic., gemini., claudecli.) is
+// refused with or without this option (docs/extensions.md section 1.5). Any other key a
 // client sends then reaches the provider, so a server that does not
 // trust its clients should filter Extra first.
 func WithExtra() Option {

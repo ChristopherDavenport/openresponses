@@ -46,6 +46,12 @@ import (
 // every item, member and tool as given. Items under a slug that names
 // no provider, and shared ones, are forwarded unchanged either way. The
 // request the caller passed is never changed.
+//
+// Once [WithIssuer] names who stands behind the upstream, every
+// reasoning item the upstream returns without an
+// openresponses-experimental.issuer is stamped with that issuer
+// (section 4), and an input reasoning item another issuer stamped is
+// left out unless [WithProviderSlugs] accepts that issuer.
 type ClientAdapter struct {
 	Client *Client
 
@@ -53,6 +59,8 @@ type ClientAdapter struct {
 	// are the slugs it named, without the dot.
 	configured bool
 	providers  []string
+	// issuer is what WithIssuer named, "" without it.
+	issuer string
 }
 
 var _ Adapter = (*ClientAdapter)(nil)
@@ -80,9 +88,38 @@ func WithProviderSlugs(slugs ...string) AdapterOption {
 	}
 }
 
-// providerSlugs are the providers this library has adapters for, the
-// slugs docs/extensions.md section 1.6 calls provider slugs.
-var providerSlugs = []string{"anthropic", "gemini", "chatcompletions"}
+// WithIssuer names who stands behind the upstream, as an
+// openresponses-experimental.issuer value, `<issuer>` or
+// `<issuer>/<variant>` ("openrouter", "ollama", "openai"), as
+// docs/extensions.md section 4 lets a client that knows it do.
+//
+// On output, a reasoning item the upstream returns with no issuer is
+// stamped with it: in a response, in a compacted output and in every
+// streamed event that carries an item or a response. An item the
+// upstream stamped keeps its own issuer, so an Open Responses server
+// over this library's adapters keeps theirs. Without the stamp an
+// adapter that replays unstamped reasoning as its own, as the Claude
+// adapter does, sends this upstream's encrypted_content to its provider,
+// which refuses it.
+//
+// On input, a reasoning item stamped with another issuer is left out,
+// since its encrypted_content is not this upstream's to read (section 4,
+// rule 2), unless [WithProviderSlugs] names that issuer as one the
+// upstream accepts. Issuers are compared by their `<issuer>` part, as
+// for [WithProviderSlugs]. A reasoning item with no issuer is of
+// unknown origin and is forwarded, as before: records written before the
+// stamp carry none. An empty issuer is the same as not giving the
+// option.
+func WithIssuer(issuer string) AdapterOption {
+	return func(a *ClientAdapter) { a.issuer = issuer }
+}
+
+// providerSlugs are the slugs docs/extensions.md section 1.6 calls
+// provider slugs: the providers this library has adapters for, and
+// claudecli, the provider that runs the claude CLI, kept in its own
+// repository, whose transcript items (claudecli.session and the like) a
+// session carries when it moves off that provider.
+var providerSlugs = []string{"anthropic", "gemini", "chatcompletions", "claudecli"}
 
 // foreign reports whether name, a slug without its dot, names a provider
 // other than those the upstream accepts. Nothing is foreign until
@@ -100,11 +137,73 @@ func (a *ClientAdapter) foreignType(typ string) bool {
 
 // foreignIssuer reports whether a reasoning item was issued by a
 // provider the upstream does not accept: <issuer> or <issuer>/<variant>
-// (section 4). An item with no issuer is of unknown origin and is
-// forwarded, as an upstream that does not stamp its items needs.
+// (section 4). With [WithIssuer], that is any issuer but the upstream's
+// own and those [WithProviderSlugs] accepts. An item with no issuer is
+// of unknown origin and is forwarded, as an upstream that does not stamp
+// its items needs.
 func (a *ClientAdapter) foreignIssuer(issuer string) bool {
+	if issuer == "" {
+		return false
+	}
 	name, _, _ := strings.Cut(issuer, "/")
-	return issuer != "" && a.foreign(name)
+	if a.issuer != "" {
+		own, _, _ := strings.Cut(a.issuer, "/")
+		return name != own && !slices.Contains(a.providers, name)
+	}
+	return a.foreign(name)
+}
+
+// stamp returns item with [WithIssuer]'s issuer set when it is a
+// reasoning item that carries none, as a copy; any other item is
+// returned as it is.
+func (a *ClientAdapter) stamp(item Item) Item {
+	r, ok := item.(*ReasoningItem)
+	if !ok || a.issuer == "" || r.Issuer() != "" {
+		return item
+	}
+	cp := *r
+	cp.Extra = cloneExtra(r.Extra)
+	cp.SetIssuer(a.issuer)
+	return &cp
+}
+
+// stampItems stamps each reasoning item in items, in place: the items
+// are the upstream's, decoded for this call.
+func (a *ClientAdapter) stampItems(items Items) {
+	for i, item := range items {
+		items[i] = a.stamp(item)
+	}
+}
+
+// stampEvent stamps the reasoning items an upstream event carries: the
+// item of response.output_item.added and .done, and the output of a
+// response the lifecycle events carry.
+func (a *ClientAdapter) stampEvent(ev StreamEvent) {
+	if a.issuer == "" {
+		return
+	}
+	var resp *Response
+	switch e := ev.(type) {
+	case *OutputItemAddedEvent:
+		e.Item = a.stamp(e.Item)
+	case *OutputItemDoneEvent:
+		e.Item = a.stamp(e.Item)
+	case *ResponseCreatedEvent:
+		resp = e.Response
+	case *ResponseQueuedEvent:
+		resp = e.Response
+	case *ResponseInProgressEvent:
+		resp = e.Response
+	case *ResponseCompletedEvent:
+		resp = e.Response
+	case *ResponseFailedEvent:
+		resp = e.Response
+	case *ResponseIncompleteEvent:
+		resp = e.Response
+	}
+	if resp != nil {
+		a.stampItems(resp.Output)
+	}
 }
 
 // checkMembers refuses a request member or tool under the slug of a
@@ -272,7 +371,11 @@ func (a *ClientAdapter) Create(ctx context.Context, req Request) (*Response, err
 		return nil, err
 	}
 	req.Input = input
-	return a.Client.Create(ctx, req)
+	resp, err := a.Client.Create(ctx, req)
+	if resp != nil && a.issuer != "" {
+		a.stampItems(resp.Output)
+	}
+	return resp, err
 }
 
 // Compact forwards the request.
@@ -285,7 +388,11 @@ func (a *ClientAdapter) Compact(ctx context.Context, req CompactRequest) (*Compa
 		return nil, err
 	}
 	req.Input = input
-	return a.Client.Compact(ctx, req)
+	resp, err := a.Client.Compact(ctx, req)
+	if resp != nil && a.issuer != "" {
+		a.stampItems(resp.Output)
+	}
+	return resp, err
 }
 
 // CreateStream forwards the request and pumps the upstream events into
@@ -317,6 +424,7 @@ func (a *ClientAdapter) CreateStream(ctx context.Context, req Request, sink Even
 			lastError = &cp
 			ev = &cp
 		}
+		a.stampEvent(ev)
 		if err := sink.Send(ev); err != nil {
 			return err
 		}
