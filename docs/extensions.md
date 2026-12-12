@@ -210,6 +210,12 @@ A configured pass-through:
   onto a provider decides, as above, and an upstream that does not stamp
   its reasoning items needs its own back.
 
+A pass-through that is told who stands behind its upstream, as an
+issuer (section 4), knows its own issuer and applies section 4's reader
+rules as an adapter does: it leaves out a reasoning item another issuer
+stamped, unless that issuer is a provider slug it was given, and
+stamps the reasoning its upstream returns without an issuer.
+
 In this library the provider slugs are those of its three adapters,
 `anthropic.`, `gemini.` and `chatcompletions.`, and `claudecli.`, the
 slug of the provider that runs the user's installed `claude` CLI (kept
@@ -220,8 +226,8 @@ and leaves out items under any but its own. A provider added later is
 added to each adapter's list: until then an adapter that maps onto a
 provider refuses its items, and the pass-through forwards them, as
 above for a slug that names no provider. The pass-through is
-`ClientAdapter`, and `WithProviderSlugs` names the slugs its upstream
-accepts.
+`ClientAdapter`, `WithProviderSlugs` names the slugs its upstream
+accepts, and `WithIssuer` names who stands behind it.
 
 ### 1.7 Media held in a session store
 
@@ -306,7 +312,7 @@ belong in this document.
 | Extension | Written by | Read by |
 | --- | --- | --- |
 | `openresponses-experimental.effort` | clients (agentturn, dax) | `providers/anthropic` |
-| `openresponses-experimental.issuer` | `providers/anthropic`, `providers/gemini` | both, and `ClientAdapter`, on input; agentturn (#286, #242) |
+| `openresponses-experimental.issuer` | `providers/anthropic`, `providers/gemini`, `ClientAdapter` with `WithIssuer` | both, and `ClientAdapter`, on input; agentturn (#286, #242) |
 | `openresponses-experimental.cache_write_tokens`, `openresponses-experimental.cache_write_tokens_by_ttl` | `providers/anthropic` | agenteval (#68), any price table |
 | `context_length_exceeded` | all three adapters | agentturn's compaction |
 | `insufficient_quota` | all three adapters; `Client` reads a 402 as it | agentturn's retry decision (agentturn#308) |
@@ -391,8 +397,10 @@ need exists outside this library.
 **Writers.** An adapter that emits a reasoning item with
 `encrypted_content` MUST set the member to its own issuer. A client that
 knows which provider stands behind a Responses API upstream MAY set it
-on items from that upstream. Proxies, stores and session recorders keep
-it as 1.3 requires.
+on items from that upstream, and SHOULD set it on items that carry
+`encrypted_content` and no member: in this library `ClientAdapter`
+does so with `WithIssuer`, keeping a member the upstream already set.
+Proxies, stores and session recorders keep it as 1.3 requires.
 
 **Readers.** An adapter that receives a reasoning item:
 
@@ -419,8 +427,19 @@ when it carries another issuer, any value other than exactly
 out. The Gemini adapter treats an item with no member as foreign; its
 README says what it sends in its place. A pass-through adapter, which
 forwards to an Open Responses upstream, applies rule 2 by the provider
-slugs it is configured with, and forwards an item with no member, as
-1.6 says.
+slugs it is configured with, and by its own issuer when it is given
+one, and forwards an item with no member, as 1.6 says.
+
+Because the Claude adapter takes an item with no member as its own, an
+unstamped item from any other issuer reaches Claude as a thinking
+block, and Claude refuses its signature with a 400. That is why a
+client that knows its upstream stamps its items (Writers, above): a
+session that records reasoning from OpenRouter, Ollama or OpenAI
+through an unstamped pass-through and then moves to Claude fails its
+next request. Records written that way before the stamp keep failing;
+stamping or dropping such items before sending them to Claude avoids
+it. The Claude adapter keeps its reading for the sessions recorded
+before this extension, which it would otherwise break.
 
 **Replaces** the per-adapter stamps proposed in the review of #56
 (`anthropic.signature: true`, `gemini.signature: true`), which said the

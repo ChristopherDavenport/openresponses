@@ -340,6 +340,10 @@ apart, so a session recorded by a Gemini adapter that did not yet
 stamp its items, then sent to Claude, carries Gemini's signatures as
 Claude's and can be refused with a 400 (`Invalid signature in thinking
 block`). Stamping or dropping such items before sending avoids it.
+The same holds for reasoning from any upstream that does not stamp
+its items, such as OpenRouter, Ollama or OpenAI reached through the
+root's `ClientAdapter`: give that adapter `WithIssuer` so its reasoning
+carries an issuer and is left out here rather than refused.
 
 `end_turn`, `tool_use` and `stop_sequence` complete the response.
 `max_tokens` and `model_context_window_exceeded` end it incomplete

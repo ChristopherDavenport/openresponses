@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -322,6 +323,8 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 			reasoning("anthropic"),
 			reasoning("anthropic/other"),
 			reasoning("gemini"),
+			reasoning("openrouter"),
+			reasoning("openrouter/v1"),
 			reasoning(""),
 			&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{&InputText{Text: "1"}, part("gemini.code_execution_result")}}},
 			UserMessage(part("gemini.thought")),
@@ -373,27 +376,43 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 		{"no option", nil, []string{
 			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
 			"chatcompletions.note", "claudecli.session", "acme.thing", "openresponses-experimental.note",
-			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
 			"message claudecli.rate_limit",
 		}},
 		{"accepts none", []AdapterOption{WithProviderSlugs()}, []string{
-			"message input_text", "acme.thing", "openresponses-experimental.note", "reasoning",
+			"message input_text", "acme.thing", "openresponses-experimental.note", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
 			"function_call_output input_text",
 		}},
 		{"anthropic", []AdapterOption{WithProviderSlugs("anthropic")}, []string{
 			"message input_text anthropic.tool_reference", "anthropic.redacted_thinking", "acme.thing", "openresponses-experimental.note",
-			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning", "function_call_output input_text",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning", "function_call_output input_text",
 		}},
 		{"a router for both", []AdapterOption{WithProviderSlugs("anthropic.", "gemini")}, []string{
 			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
 			"acme.thing", "openresponses-experimental.note",
-			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@gemini", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
 			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
 		}},
 		{"claude cli", []AdapterOption{WithProviderSlugs("claudecli")}, []string{
-			"message input_text", "claudecli.session", "acme.thing", "openresponses-experimental.note", "reasoning",
+			"message input_text", "claudecli.session", "acme.thing", "openresponses-experimental.note",
+			"reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
 			"function_call_output input_text", "message claudecli.rate_limit",
+		}},
+		// The upstream's own issuer is known: reasoning another issuer
+		// stamped is left out, its own and unstamped reasoning forwarded,
+		// and items stay as WithProviderSlugs (here not given) says.
+		{"issuer", []AdapterOption{WithIssuer("openrouter")}, []string{
+			"message input_text anthropic.tool_reference gemini.thought", "anthropic.redacted_thinking", "gemini.executable_code",
+			"chatcompletions.note", "claudecli.session", "acme.thing", "openresponses-experimental.note",
+			"reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
+			"function_call_output input_text gemini.code_execution_result", "message gemini.thought",
+			"message claudecli.rate_limit",
+		}},
+		{"issuer and an accepted provider", []AdapterOption{WithIssuer("openrouter"), WithProviderSlugs("anthropic")}, []string{
+			"message input_text anthropic.tool_reference", "anthropic.redacted_thinking", "acme.thing", "openresponses-experimental.note",
+			"reasoning@anthropic", "reasoning@anthropic/other", "reasoning@openrouter", "reasoning@openrouter/v1", "reasoning",
+			"function_call_output input_text",
 		}},
 	}
 	for _, call := range adapterCalls {
@@ -414,6 +433,114 @@ func TestClientAdapterForeignSlug(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestClientAdapterIssuer pins WithIssuer on output (docs/extensions.md
+// section 4): every reasoning item the upstream returns with no issuer
+// is stamped, in Create, Compact and each streamed event that carries an
+// item or a response, and one the upstream stamped keeps its own.
+// Without the option nothing is stamped.
+func TestClientAdapterIssuer(t *testing.T) {
+	const unstamped = `{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"c2ln"}`
+	const stamped = `{"type":"reasoning","id":"rs_2","summary":[],"encrypted_content":"c2ln","openresponses-experimental.issuer":"anthropic"}`
+	const message = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"hi","annotations":[]}]}`
+	response := func(output string) string {
+		return `{"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"m","output":[` + output + `]}`
+	}
+	all := unstamped + "," + stamped + "," + message
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		switch {
+		case r.URL.Path == "/responses/compact":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"cmp_1","object":"response.compaction","created_at":1,"output":[`+unstamped+`,`+stamped+`],"usage":null}`)
+		case body.Stream:
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, ev := range []string{
+				`{"type":"response.created","sequence_number":0,"response":` + response(unstamped) + `}`,
+				`{"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":` + unstamped + `}`,
+				`{"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":` + unstamped + `}`,
+				`{"type":"response.output_item.done","sequence_number":3,"output_index":1,"item":` + stamped + `}`,
+				`{"type":"response.completed","sequence_number":4,"response":` + response(all) + `}`,
+			} {
+				var head struct {
+					Type string `json:"type"`
+				}
+				_ = json.Unmarshal([]byte(ev), &head)
+				_, _ = io.WriteString(w, "event: "+head.Type+"\ndata: "+ev+"\n\n")
+			}
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, response(all))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	issuers := func(items Items) []string {
+		var out []string
+		for _, it := range items {
+			if r, ok := it.(*ReasoningItem); ok {
+				out = append(out, r.Issuer())
+			}
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		opts []AdapterOption
+		own  string // the issuer an unstamped item ends with
+	}{
+		{"no option", nil, ""},
+		{"openrouter", []AdapterOption{WithIssuer("openrouter")}, "openrouter"},
+		{"empty", []AdapterOption{WithIssuer("")}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := testContext(t)
+			a := NewClient(upstream.URL).AsAdapter(tc.opts...)
+			want := []string{tc.own, "anthropic"}
+
+			resp, err := a.Create(ctx, Request{Model: "m", Input: Items{UserText("x")}})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if got := issuers(resp.Output); !slices.Equal(got, want) {
+				t.Errorf("Create issuers = %q, want %q", got, want)
+			}
+
+			compact, err := a.Compact(ctx, CompactRequest{Model: "m", Input: Items{UserText("x")}})
+			if err != nil {
+				t.Fatalf("Compact: %v", err)
+			}
+			if got := issuers(compact.Output); !slices.Equal(got, want) {
+				t.Errorf("Compact issuers = %q, want %q", got, want)
+			}
+
+			var got []string
+			err = a.CreateStream(ctx, Request{Model: "m", Input: Items{UserText("x")}}, EventSinkFunc(func(ev StreamEvent) error {
+				switch e := ev.(type) {
+				case *ResponseCreatedEvent:
+					got = append(got, "created "+strings.Join(issuers(e.Response.Output), ","))
+				case *OutputItemAddedEvent:
+					got = append(got, "added "+strings.Join(issuers(Items{e.Item}), ","))
+				case *OutputItemDoneEvent:
+					got = append(got, "done "+strings.Join(issuers(Items{e.Item}), ","))
+				case *ResponseCompletedEvent:
+					got = append(got, "completed "+strings.Join(issuers(e.Response.Output), ","))
+				}
+				return nil
+			}))
+			if err != nil {
+				t.Fatalf("CreateStream: %v", err)
+			}
+			wantEvents := []string{"created " + tc.own, "added " + tc.own, "done " + tc.own, "done anthropic", "completed " + tc.own + ",anthropic"}
+			if !slices.Equal(got, wantEvents) {
+				t.Errorf("stream = %q, want %q", got, wantEvents)
+			}
+		})
 	}
 }
 
