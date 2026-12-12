@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Items and content parts under the claude CLI provider's slug
+  (`claudecli.`) are left out of the request, as other providers' are,
+  instead of refused as unsupported; a request member under it is
+  refused by name. A session that moves from claude-cli to the API
+  keeps working.
+
 ## v0.0.22 - 2026-11-16
 
 - Behaviour change: a turn Claude paused (`pause_turn`) that is still
