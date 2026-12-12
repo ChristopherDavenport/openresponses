@@ -178,7 +178,7 @@ func TestEncodeInputErrors(t *testing.T) {
 		{"item reference", openresponses.Items{&openresponses.ItemReference{ID: "msg_1"}}, openresponses.CodeUnsupportedParameter, "input[0].type"},
 		{"foreign item", openresponses.Items{&openresponses.UnknownItem{Type: "acme.thing", Raw: json.RawMessage(`{"type":"acme.thing"}`)}}, openresponses.CodeUnsupportedParameter, "input[0].type"},
 		{"system image", openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{&openresponses.InputImage{ImageURL: "data:image/png;base64,aGk="}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[0].type"},
-		{"system image after a foreign part", openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{&openresponses.UnknownContent{Type: "anthropic.tool_reference", Raw: json.RawMessage(`{"type":"anthropic.tool_reference"}`)}, &openresponses.InputImage{ImageURL: "data:image/png;base64,aGk="}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
+		{"system image after a foreign part", openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{&openresponses.UnknownContent{Type: "anthropic.tool_reference", Raw: json.RawMessage(`{"type":"anthropic.tool_reference","openresponses-experimental.issuer":"anthropic"}`)}, &openresponses.InputImage{ImageURL: "data:image/png;base64,aGk="}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
 		{"part of no provider", openresponses.Items{openresponses.UserMessage(&openresponses.UnknownContent{Type: "acme.thing", Raw: json.RawMessage(`{"type":"acme.thing"}`)})}, openresponses.CodeUnsupportedParameter, "input[0].content[0].type"},
 		{"image file_id", openresponses.Items{openresponses.UserMessage(&openresponses.InputImage{FileID: "file_1"})}, openresponses.CodeUnsupportedParameter, "input[0].content[0].file_id"},
 		{"file file_id", openresponses.Items{openresponses.UserMessage(&openresponses.InputFile{FileID: "file_1"})}, openresponses.CodeUnsupportedParameter, "input[0].content[0].file_id"},
@@ -233,9 +233,16 @@ func TestEncodeReasoningIssuer(t *testing.T) {
 		{"no issuer, empty", withSummary(&openresponses.ReasoningItem{}), false, ""},
 		{"no issuer, not base64", withSummary(&openresponses.ReasoningItem{EncryptedContent: "EqQB***"}), false, ""},
 		{"another issuer", withSummary(foreign(sig)), false, ""},
-		{"another issuer's variant", withSummary(func() *openresponses.ReasoningItem {
+		// Issuers compare by their <issuer> part, so a variant of
+		// gemini is this adapter's own.
+		{"own variant", withSummary(func() *openresponses.ReasoningItem {
 			r := geminiReasoning(sig)
 			r.SetIssuer("gemini/other")
+			return r
+		}()), true, "sig"},
+		{"another issuer's variant", withSummary(func() *openresponses.ReasoningItem {
+			r := geminiReasoning(sig)
+			r.SetIssuer("anthropic/gemini")
 			return r
 		}()), false, ""},
 	}
@@ -746,16 +753,17 @@ func TestPlaceholderOnUnsignedFirstCall(t *testing.T) {
 }
 
 // TestEncodeForeignSlug pins docs/extensions.md section 1.6: an item or
-// content part under another provider's slug is left out, wherever it
-// sits, and the request is sent without it rather than refused. The
+// content part another issuer stamped is left out, wherever it sits, and
+// the request is sent without it rather than refused. Each record here
+// is stamped by the issuer its slug names. The
 // history is Claude's, with a redacted thinking block and a server tool
 // call, as a conversation that moves to Gemini carries it.
 func TestEncodeForeignSlug(t *testing.T) {
 	item := func(typ string) *openresponses.UnknownItem {
-		return &openresponses.UnknownItem{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `","block":{"type":"x"}}`)}
+		return &openresponses.UnknownItem{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `","block":{"type":"x"},"openresponses-experimental.issuer":"` + openresponses.TypeSlug(typ) + `"}`)}
 	}
 	part := func(typ string) *openresponses.UnknownContent {
-		return &openresponses.UnknownContent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `","block":{"type":"x"}}`)}
+		return &openresponses.UnknownContent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `","block":{"type":"x"},"openresponses-experimental.issuer":"` + openresponses.TypeSlug(typ) + `"}`)}
 	}
 	contents, cfg, err := encodeRequest(openresponses.Request{Model: "gemini-3-pro", Input: openresponses.Items{
 		&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{part("anthropic.tool_reference")}},
@@ -835,6 +843,68 @@ func TestEncodeSidecarMedia(t *testing.T) {
 			var oerr *openresponses.Error
 			if errorsAs(err, &oerr); oerr.Type != openresponses.ErrorTypeInvalidRequest || !strings.Contains(oerr.Message, "sidecar: reference") {
 				t.Fatalf("err = %s %q, want invalid_request naming the sidecar: reference", oerr.Type, oerr.Message)
+			}
+		})
+	}
+}
+
+// TestEncodeIssuerRule pins the issuer rule of docs/extensions.md section
+// 1.6: a record this adapter stamped is sent, another issuer's stamp is
+// left out even under gemini., and an unstamped record under a slug that
+// is neither gemini. nor the shared one is refused, naming its type.
+func TestEncodeIssuerRule(t *testing.T) {
+	const code = `"type":"gemini.executable_code","part":{"executableCode":{"language":"PYTHON","code":"print(1)"}}`
+	item := func(typ, body string) *openresponses.UnknownItem {
+		return &openresponses.UnknownItem{Type: typ, Raw: json.RawMessage(`{` + body + `}`)}
+	}
+	part := func(typ, issuer string) *openresponses.UnknownContent {
+		raw := `{"type":"` + typ + `"`
+		if issuer != "" {
+			raw += `,"openresponses-experimental.issuer":"` + issuer + `"`
+		}
+		return &openresponses.UnknownContent{Type: typ, Raw: json.RawMessage(raw + `}`)}
+	}
+	call := &openresponses.FunctionCall{CallID: "c1", Name: "run", Arguments: `{}`}
+	output := func(c openresponses.Content) openresponses.Item {
+		return &openresponses.FunctionCallOutput{CallID: "c1", Output: openresponses.FunctionCallOutputData{Parts: openresponses.Contents{&openresponses.InputText{Text: "1"}, c}}}
+	}
+	cases := []struct {
+		name  string
+		input openresponses.Items
+		sent  bool   // the executable code part reaches the request
+		param string // refused naming this param, when set
+	}{
+		{"own stamp", openresponses.Items{item("gemini.executable_code", code+`,"openresponses-experimental.issuer":"gemini"`)}, true, ""},
+		{"own unstamped slug", openresponses.Items{item("gemini.executable_code", code)}, true, ""},
+		{"another issuer's stamp under gemini.", openresponses.Items{item("gemini.executable_code", code+`,"openresponses-experimental.issuer":"anthropic"`)}, false, ""},
+		{"another issuer's item", openresponses.Items{item("claudecli.session", `"type":"claudecli.session","openresponses-experimental.issuer":"claudecli"`)}, false, ""},
+		{"unstamped foreign item", openresponses.Items{item("claudecli.session", `"type":"claudecli.session"`)}, false, "input[1].type"},
+		{"unstamped item under an unknown slug", openresponses.Items{item("acme.note", `"type":"acme.note"`)}, false, "input[1].type"},
+		{"unstamped foreign part", openresponses.Items{openresponses.UserMessage(&openresponses.InputText{Text: "x"}, part("anthropic.tool_reference", ""))}, false, "input[1].content[1].type"},
+		{"another issuer's part", openresponses.Items{openresponses.UserMessage(&openresponses.InputText{Text: "x"}, part("anthropic.tool_reference", "anthropic"))}, false, ""},
+		{"unstamped foreign output part", openresponses.Items{call, output(part("anthropic.tool_reference", ""))}, false, "input[2].output[1].type"},
+		{"another issuer's output part", openresponses.Items{call, output(part("anthropic.tool_reference", "anthropic"))}, false, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := append(openresponses.Items{openresponses.UserText("hi")}, tc.input...)
+			input = append(input, openresponses.UserText("bye"))
+			contents, _, err := encodeInput(input)
+			if tc.param != "" {
+				wantErr(t, err, openresponses.CodeUnsupportedParameter, tc.param)
+				return
+			}
+			if err != nil {
+				t.Fatalf("encodeInput: %v", err)
+			}
+			var sent bool
+			for _, c := range contents {
+				for _, p := range c.Parts {
+					sent = sent || p.ExecutableCode != nil
+				}
+			}
+			if sent != tc.sent {
+				t.Fatalf("executable code sent %v, want %v", sent, tc.sent)
 			}
 		})
 	}

@@ -117,7 +117,11 @@ naming the field, rather than being dropped: `parallel_tool_calls:
 false`, `max_tool_calls`, `safety_identifier`, `truncation: auto`,
 `text.verbosity`, `file_id` on images and files, `compaction` and
 `item_reference` items, tools from other providers' slugs, and items
-and content parts under a slug that names no provider (`acme.`).
+and content parts that carry no `openresponses-experimental.issuer`
+under a slug other than `gemini.` or `openresponses-experimental.`
+(`anthropic.`, `claudecli.`, `acme.`), with `param` naming the
+record's `type` (docs/extensions.md section 1.6): nobody claimed such
+a record, so it is not left out silently.
 `reasoning.summary` alongside `reasoning.effort: none` is
 `invalid_request` with `code: invalid_value`, since the two
 contradict each other.
@@ -133,13 +137,13 @@ before sending; the adapter never fetches it and never passes it to
 Gemini as a file URI.
 
 Left out of the request, the documented exception to dropping nothing
-(docs/extensions.md section 1.6): an input item or content part under
-another provider's slug, `anthropic.`, `chatcompletions.` or
-`claudecli.` (the claude CLI provider's transcript items), wherever
-it sits, in a message of any role or in a function output. It is that
-provider's record of its own output, such as Claude's
-`redacted_thinking` or `server_tool_use` blocks, which Gemini cannot
-read, and refusing it would fail every request after a conversation
+(docs/extensions.md section 1.6): an input item or content part whose
+`openresponses-experimental.issuer` names another issuer (its
+`<issuer>` part is not `gemini`), under any slug, wherever it sits, in
+a message of any role or in a function output. It is that issuer's
+record of its own output, such as Claude's `redacted_thinking` or
+`server_tool_use` blocks or the claude CLI provider's transcript
+items, which Gemini cannot read, and refusing it would fail every request after a conversation
 moves to Gemini. A message left with no content is not sent, and a
 function output is sent without the part. Only what is sent to Gemini
 changes: the request the adapter was given keeps the item, so a stored
@@ -147,7 +151,8 @@ response or session record still carries it for the provider that
 wrote it. Nothing in the response reports the omission. On Gemini 3 a
 function call from such a transcript, which carries no Gemini
 signature, gets the placeholder described under
-[Responses](#responses).
+[Responses](#responses). A `gemini.` item with no issuer is replayed
+as this adapter's own.
 
 `include: ["message.output_text.logprobs"]` asks Gemini for logprobs,
 and `top_logprobs` sets how many alternatives each token carries; on
@@ -162,9 +167,10 @@ Gemini caches implicitly, so the key has nothing to name. `metadata` becomes
 Vertex AI labels, which the Gemini API rejects.
 
 Unknown top-level request members are read by kind (PLAN.md rule 8).
-A member under another provider's slug, `anthropic.`,
-`chatcompletions.` or `claudecli.`, is a setting meant for a provider this adapter
-cannot honour, and is `invalid_request` with `code:
+A member under any other slug (`anthropic.`, `chatcompletions.`,
+`claudecli.`, `agentsession.`: any name with a dot that is neither
+`gemini.` nor `openresponses-experimental.`) is a setting meant for a
+provider this adapter cannot honour (docs/extensions.md section 1.5), and is `invalid_request` with `code:
 unsupported_parameter` and `param` naming the member. A member under
 `gemini.` is a provider parameter; none is defined yet, so each is
 refused the same way. A shared `openresponses-experimental.` member the
@@ -212,17 +218,20 @@ comes back it puts the signature on that part again. Keep reasoning
 items in the input you replay, or Gemini 3 rejects the next function
 call turn.
 
-Every reasoning item the adapter emits names its issuer,
+Every record the adapter emits as its own names its issuer,
 `"openresponses-experimental.issuer": "gemini"` (docs/extensions.md
-section 4), so a transcript that moves between providers does not send
-one provider's signature to another. On input a reasoning item is
-treated by its issuer, compared as a whole string:
+sections 1.6 and 4): each reasoning item and each `gemini.*` item
+(`gemini.executable_code`, `gemini.code_execution_result`), so a
+transcript that moves between providers does not send one provider's
+records to another. Standard messages, text, `url_citation`
+annotations and function calls carry none. On input a reasoning item
+is treated by its issuer's `<issuer>` part:
 
 | issuer | what is sent |
 |---|---|
-| `gemini` | the summary as a thought part and `encrypted_content`, base64-decoded, as the signature; content that is not base64 is `invalid_request` on `encrypted_content` |
+| `gemini`, or `gemini/<variant>` | the summary as a thought part and `encrypted_content`, base64-decoded, as the signature; content that is not base64 is `invalid_request` on `encrypted_content` |
 | absent | nothing: the item is left out whole |
-| any other value, `gemini/<variant>` included | nothing: the item is left out whole |
+| any other issuer | nothing: the item is left out whole |
 
 An item with no issuer is of unknown origin. Its content cannot say
 otherwise: Claude's thinking signatures are base64 as Gemini's are, so

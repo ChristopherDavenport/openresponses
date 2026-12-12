@@ -250,6 +250,16 @@ func TestStreamExtensionBlocks(t *testing.T) {
 	if strings.Join(types, ",") != "anthropic.redacted_thinking,anthropic.server_tool_use,anthropic.web_search_tool_result,message" {
 		t.Fatalf("items = %v", types)
 	}
+	// Every anthropic.* item is this adapter's own record, stamped as
+	// docs/extensions.md section 1.6 says.
+	for _, item := range out[:3] {
+		if got := openresponses.ItemIssuer(item); got != issuer {
+			t.Fatalf("%s issuer = %q, want %q", item.ItemType(), got, issuer)
+		}
+	}
+	if got := openresponses.ItemIssuer(out[3]); got != "" {
+		t.Fatalf("message issuer = %q, want none", got)
+	}
 	var wire struct {
 		Block map[string]any `json:"block"`
 	}
@@ -316,6 +326,12 @@ func TestStreamCitations(t *testing.T) {
 	other, ok := text.Annotations[1].(*openresponses.UnknownAnnotation)
 	if !ok || other.Type != "anthropic.char_location" || !strings.Contains(string(other.Raw), `"document_title":"Doc"`) {
 		t.Fatalf("document citation = %+v", text.Annotations[1])
+	}
+	if got := openresponses.AnnotationIssuer(other); got != issuer {
+		t.Fatalf("document citation issuer = %q, want %q", got, issuer)
+	}
+	if got := openresponses.AnnotationIssuer(url); got != "" {
+		t.Fatalf("url citation issuer = %q, want none", got)
 	}
 }
 

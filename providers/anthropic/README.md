@@ -102,10 +102,12 @@ kind, as PLAN rule 8 and docs/extensions.md section 1.5 say:
   ...) is `invalid_request` with `code: invalid_value` and `param` the
   member's name, rather than overriding the mapping. Whether Claude
   takes the field is the API's to say.
-- A member under another provider's slug, `gemini.`,
-  `chatcompletions.` or `claudecli.`, is `invalid_request` with `code:
-  unsupported_parameter` and `param` the member's name: it is a setting
-  for a provider this one cannot honour.
+- A member under any other slug (`gemini.`, `chatcompletions.`,
+  `claudecli.`, `acme.`: any name with a dot that is neither
+  `anthropic.` nor `openresponses-experimental.`) is `invalid_request`
+  with `code: unsupported_parameter` and `param` the member's name: it
+  is a setting for a provider this one cannot honour (docs/extensions.md
+  section 1.5).
 - A shared `openresponses-experimental.` member at the top level is not
   one this adapter implements, so it is ignored.
 - Any other member is dropped. `WithExtra` forwards it into the request
@@ -125,7 +127,11 @@ of type `json_object` (there is no schema-free JSON mode),
 `service_tier` `flex` and `priority`, `tool_choice` of type
 `allowed_tools`, `input_video`, `compaction` and `item_reference`
 items, tools from other providers' slugs, and items and content parts
-under a slug that names no provider (`acme.`). `previous_response_id`
+that carry no `openresponses-experimental.issuer` under a slug other
+than `anthropic.` or `openresponses-experimental.` (`gemini.`,
+`claudecli.`, `acme.`), with `param` naming the record's `type`
+(docs/extensions.md section 1.6): nobody claimed such a record, so it
+is not left out silently. `previous_response_id`
 reaching the adapter means the handler has no `ResponseStore`, and is
 `previous_response_not_found`.
 
@@ -141,8 +147,8 @@ part in a request that ended on a user turn; see below. Two inputs
 end that way: the last item is an assistant message, a function call,
 reasoning that is sent, or an `anthropic.` item other than a
 server-side tool block; or every item after the last of those sends
-Claude nothing, such as a user message whose parts are all under
-another provider's slug, so the assistant turn comes last. The adapter
+Claude nothing, such as a user message whose parts are all another
+issuer's records, so the assistant turn comes last. The adapter
 neither drops nor adds an item to make such a request pass.
 
 A turn Claude paused (`pause_turn`) is not prefill: the adapter's own
@@ -167,19 +173,20 @@ store, which the caller resolves to the media's bytes before sending;
 the adapter never fetches it and never passes it to Claude as a URL.
 
 Left out of the request, the documented exception to dropping nothing
-(docs/extensions.md section 1.6): an input item or content part under
-another provider's slug, `gemini.`, `chatcompletions.` or
-`claudecli.` (the claude CLI provider's transcript items), wherever it
-sits, in a message of any role or in a function output. It is that
-provider's record of its own output, such as Gemini's `executableCode`,
-which Claude cannot read, and refusing it would fail every request
+(docs/extensions.md section 1.6): an input item or content part whose
+`openresponses-experimental.issuer` names another issuer (its
+`<issuer>` part is not `anthropic`), under any slug, wherever it sits,
+in a message of any role or in a function output. It is that issuer's
+record of its own output, such as Gemini's `executableCode` or the
+claude CLI provider's transcript items, which Claude cannot read, and refusing it would fail every request
 after a conversation moves to Claude. A message left with no content is
 not sent, and a function output is sent without the part. Only what is
 sent to Claude changes: the request the adapter was given keeps the
 item, so a stored response or session record still carries it for the
 provider that wrote it. Nothing in the response reports the omission.
-Reasoning another issuer signed is left out too; see
-[Responses](#responses).
+Reasoning another issuer stamped, or that carries no issuer, is left
+out too; see [Responses](#responses). An `anthropic.` record with no
+issuer is replayed as this adapter's own.
 
 An assistant message's `refusal` parts are left out as well, whoever
 wrote them: this adapter, from Claude's `stop_details.explanation`
@@ -323,27 +330,28 @@ encoding the item back produces the same thinking block. Keep
 reasoning items in the input you replay; Claude needs the signature
 on the next tool-use turn.
 
-Each reasoning item the adapter emits carries
+Every record the adapter emits as its own carries
 `"openresponses-experimental.issuer": "anthropic"` (docs/extensions.md,
-section 4), from its `output_item.added` event on. On input, a
-reasoning item goes back as a thinking block only when its issuer is
-exactly `anthropic` or it has none, as items recorded before the member
-existed do, and its `encrypted_content` is not empty. Any other item is
-left out of the request, the documented exception to dropping nothing:
-another issuer's signature, or an empty one, is a 400 from Claude, and
-the adapter does not send the item's summary as text instead. An item
-with no issuer is of unknown origin, and this adapter replays it as
-Claude's: most sessions recorded before the member are Claude's, and
-Claude needs its thinking blocks within a tool loop. Claude's
-signatures and the base64 the Gemini adapter writes cannot be told
-apart, so a session recorded by a Gemini adapter that did not yet
-stamp its items, then sent to Claude, carries Gemini's signatures as
-Claude's and can be refused with a 400 (`Invalid signature in thinking
-block`). Stamping or dropping such items before sending avoids it.
-The same holds for reasoning from any upstream that does not stamp
-its items, such as OpenRouter, Ollama or OpenAI reached through the
-root's `ClientAdapter`: give that adapter `WithIssuer` so its reasoning
-carries an issuer and is left out here rather than refused.
+sections 1.6 and 4): each reasoning item, from its `output_item.added`
+event on, each `anthropic.*` item (`anthropic.redacted_thinking`,
+server-side tool blocks) and each `anthropic.*` citation annotation.
+Standard messages, text, `url_citation` annotations and function calls
+carry none.
+
+On input, a reasoning item goes back as a thinking block only when its
+issuer's `<issuer>` part is `anthropic` (any variant) and its
+`encrypted_content` is not empty. Any other reasoning item is left out
+of the request whole, summary too, the documented exception to
+dropping nothing: an item another issuer stamped, and an item with no
+issuer, whose `encrypted_content` cannot be told from another
+provider's (Claude's signatures and the base64 of Gemini's
+`thoughtSignature` are both base64 text). Claude refuses a thinking
+block without its signature, and the adapter does not send the summary
+as text, which would read to Claude as words it wrote. Records written
+before the issuer member existed carry none, so no signature is
+replayed from them; a reasoning upstream reached through the root's
+`ClientAdapter` (OpenRouter, Ollama, OpenAI) should be given
+`WithIssuer` so its reasoning is told apart.
 
 `end_turn`, `tool_use` and `stop_sequence` complete the response.
 `max_tokens` and `model_context_window_exceeded` end it incomplete

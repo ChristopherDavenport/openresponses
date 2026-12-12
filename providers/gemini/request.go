@@ -60,18 +60,10 @@ func encodeRequest(req openresponses.Request, thinking Thinking) ([]*genai.Conte
 	return contents, cfg, nil
 }
 
-// providerSlugs are the slugs of the providers docs/extensions.md
-// section 1.6 names, including this one: the adapters in this
-// repository, and claudecli., the provider that runs the claude CLI,
-// kept in its own repository, whose transcript items (claudecli.session
-// and the like) a session carries when it moves off that provider. A
-// top-level request member under one of them is a setting for that
-// provider (PLAN.md rule 8).
-var providerSlugs = []string{"anthropic.", "chatcompletions.", "claudecli.", slug}
-
 // checkExtra applies PLAN.md rule 8 to the request's unknown top-level
-// members. One under another provider's slug is meant for a provider
-// this one cannot honour, and one under gemini. would be a provider
+// members. One under any slug other than gemini. and the shared one is
+// meant for a provider this one cannot honour (docs/extensions.md
+// section 1.5), and one under gemini. would be a provider
 // parameter, of which none is defined yet: both are invalid_request
 // naming the member. Shared members this adapter does not implement are
 // ignored, and any other member is dropped or, with [WithExtra],
@@ -90,22 +82,27 @@ func checkExtra(extra map[string]any) error {
 	return nil
 }
 
+// providerMember reports whether a top-level member is a provider
+// setting: one under another provider's slug ([openresponses.ForeignMember])
+// or under gemini., of which none is defined yet.
 func providerMember(name string) bool {
-	for _, s := range providerSlugs {
-		if strings.HasPrefix(name, s) {
-			return true
-		}
-	}
-	return false
+	return openresponses.ForeignMember(issuer, name) || strings.HasPrefix(name, slug)
 }
 
-// foreign reports whether an item or content part type carries another
-// provider's slug (docs/extensions.md section 1.6). Such an item is that
-// provider's record of its own output, which Gemini cannot read, and it
-// is left out of the request rather than refused: a transcript that
-// moves between providers keeps it for the provider it came from.
-func foreign(typ string) bool {
-	return providerMember(typ) && !strings.HasPrefix(typ, slug)
+// record applies docs/extensions.md section 1.6 to an input item or
+// content part of type typ stamped by recIssuer. Another issuer's record
+// is left out (skip), never refused: a transcript that moves between
+// providers keeps it for the provider it came from. An unstamped record
+// under a slug that is neither this adapter's nor the shared one is
+// refused with param p.type, as PLAN rule 3 says.
+func record(typ, recIssuer, p string) (skip bool, err error) {
+	switch openresponses.ForeignRecord(issuer, typ, recIssuer) {
+	case openresponses.RecordLeaveOut:
+		return true, nil
+	case openresponses.RecordRefuse:
+		return false, unsupported(p + ".type")
+	}
+	return false, nil
 }
 
 // sidecar returns the error for a media field holding a sidecar:
@@ -595,12 +592,15 @@ func encodeInput(items openresponses.Items) (contents []*genai.Content, system [
 			case openresponses.RoleAssistant:
 				add(genai.RoleModel, parts)
 			case openresponses.RoleSystem, openresponses.RoleDeveloper:
-				// parts has no entry for a part left out as foreign, so the
-				// error names the part by its place in the content.
+				// parts has no entry for a part left out as another
+				// issuer's, so the error names the part by its place in
+				// the content.
 				j := 0
 				for k, c := range it.Content {
-					if u, ok := c.(*openresponses.UnknownContent); ok && foreign(u.Type) {
-						continue
+					if u, ok := c.(*openresponses.UnknownContent); ok {
+						if skip, _ := record(u.Type, openresponses.ContentIssuer(u), ""); skip {
+							continue
+						}
 					}
 					if parts[j].Text == "" {
 						return nil, nil, unsupported(fmt.Sprintf("%s.content[%d].type", param, k))
@@ -652,9 +652,11 @@ func encodeInput(items openresponses.Items) (contents []*genai.Content, system [
 				pending = sig
 			}
 		case *openresponses.UnknownItem:
-			if foreign(it.Type) {
-				// Another provider's item: left out, not refused; see
-				// foreign.
+			skip, err := record(it.Type, openresponses.ItemIssuer(it), param)
+			if err != nil {
+				return nil, nil, err
+			}
+			if skip {
 				continue
 			}
 			part, err := extensionPart(it)
@@ -687,7 +689,7 @@ func encodeInput(items openresponses.Items) (contents []*genai.Content, system [
 // before the issuer existed nothing, since on Gemini 3 the step it led
 // gets the placeholder signature and earlier generations need none.
 func signature(it *openresponses.ReasoningItem, param string) (sig []byte, keep bool, err error) {
-	if it.Issuer() != issuer {
+	if !openresponses.SameIssuer(it.Issuer(), issuer) {
 		return nil, false, nil
 	}
 	if it.EncryptedContent == "" {
@@ -798,7 +800,9 @@ func encodeFunctionOutput(out *openresponses.FunctionCallOutput, name, param str
 				}
 				media = append(media, responseMedia(blob, file))
 			case *openresponses.UnknownContent:
-				if !foreign(c.Type) {
+				// Only another issuer's part is left out; this adapter
+				// sends no part of its own.
+				if skip, _ := record(c.Type, openresponses.ContentIssuer(c), p); !skip {
 					return nil, unsupported(p + ".type")
 				}
 			default:
@@ -846,7 +850,7 @@ func extensionPart(u *openresponses.UnknownItem) (*genai.Part, error) {
 
 // encodeParts maps message content. Text of any flavour is a text part;
 // images, files and video become inline data or a file reference; a
-// part under another provider's slug is left out (see [foreign]).
+// part another issuer stamped is left out (see [record]).
 func encodeParts(contents openresponses.Contents, param string) ([]*genai.Part, error) {
 	parts := make([]*genai.Part, 0, len(contents))
 	for j, content := range contents {
@@ -892,7 +896,9 @@ func encodeParts(contents openresponses.Contents, param string) ([]*genai.Part, 
 			}
 			parts = append(parts, mediaPart(blob, file))
 		case *openresponses.UnknownContent:
-			if !foreign(c.Type) {
+			// Only another issuer's part is left out; this adapter sends
+			// no part of its own.
+			if skip, _ := record(c.Type, openresponses.ContentIssuer(c), p); !skip {
 				return nil, unsupported(p + ".type")
 			}
 		default:

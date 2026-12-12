@@ -357,6 +357,13 @@ func TestStreamExtensionParts(t *testing.T) {
 	if code.ID == "" || code.Status != openresponses.StatusCompleted {
 		t.Fatalf("item = %+v", code)
 	}
+	// Every gemini.* item is this adapter's own record, stamped as
+	// docs/extensions.md section 1.6 says; the message is not.
+	for i, want := range []string{issuer, issuer, ""} {
+		if got := openresponses.ItemIssuer(out[i]); got != want {
+			t.Fatalf("%s issuer = %q, want %q", out[i].ItemType(), got, want)
+		}
+	}
 	var wire struct {
 		Part struct {
 			ExecutableCode *genai.ExecutableCode `json:"executableCode"`
