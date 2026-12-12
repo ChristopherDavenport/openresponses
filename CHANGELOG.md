@@ -7,21 +7,36 @@ versions may break the API.
 
 ## Unreleased
 
-- Every adapter leaves out the items and content parts of the claude
-  CLI provider (`claudecli.session`, `claudecli.rate_limit`,
-  `claudecli.compact_boundary`, slug `claudecli.`), so a session that
-  moves off that provider no longer fails its next request with an
-  unsupported item (anthropic, gemini) or forwards them upstream
-  (`ClientAdapter`, chatcompletions). A request member under the slug
-  is refused by name. docs/extensions.md section 1.6 names the slug and
-  says a new provider is added to each adapter's list.
-- `WithIssuer(issuer)` on `ClientAdapter`: reasoning the upstream
-  returns with no `openresponses-experimental.issuer` is stamped with
-  it (responses, compacted output, streamed events), so the Claude
-  adapter no longer replays another upstream's `encrypted_content` as
-  its own; with it, input reasoning another issuer stamped is left out
-  unless `WithProviderSlugs` accepts that issuer. Unstamped input is
-  forwarded as before.
+- **Breaking.** One issuer rule for a provider's own records
+  (docs/extensions.md sections 1.5, 1.6 and 4), replacing the lists of
+  other providers' slugs each adapter kept. A provider stamps every
+  item, content part and annotation that is its own record with
+  `openresponses-experimental.issuer`; an adapter sends such a record
+  only when the issuer is its own (by `<issuer>` part), leaves out one
+  another issuer stamped, and refuses one under another slug that no
+  issuer stamped, whatever the slug (so records written before the
+  stamp, such as unstamped `anthropic.` or `claudecli.` items, are now
+  refused rather than left out). A request member or tool under any
+  slug but the adapter's own and the shared one is refused by name.
+  New root helpers: `ItemIssuer`, `ContentIssuer`, `AnnotationIssuer`,
+  `StampItem`, `StampContent`, `StampAnnotation`, `IssuerName`,
+  `SameIssuer`, `TypeSlug`, `ForeignRecord` (with `RecordAction`) and
+  `ForeignMember`.
+- **Breaking.** `ClientAdapter`: `WithProviderSlugs` is replaced by
+  `WithAcceptedIssuers`, the issuers whose records the upstream takes
+  besides its own, and `WithIssuer(issuer)` names who stands behind the
+  upstream. Once either is given, input records another issuer stamped
+  are left out, as is unstamped reasoning carrying `encrypted_content`,
+  and a member or tool under a slug that is none of these issuers' and
+  not shared is refused. With `WithIssuer`, unstamped reasoning and
+  records under the issuer's slug that the upstream returns are stamped
+  (responses, compacted output, streamed events). Unconfigured, it
+  forwards everything as given.
+- **Behaviour change.** chatcompletions stamps the reasoning it returns
+  with issuer `chatcompletions`, leaves out input records another issuer
+  stamped and refuses unstamped ones under another slug, and refuses an
+  `Extra` member under any slug but `chatcompletions.` and the shared
+  one, with or without `WithExtra`.
 
 ## v0.0.23 - 2026-12-06
 

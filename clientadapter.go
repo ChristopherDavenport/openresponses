@@ -37,28 +37,37 @@ import (
 // Rules of docs/extensions.md apply to the request before it is
 // forwarded, as they do in an adapter that maps onto a provider. Media
 // whose URL is a sidecar: reference is always refused (section 1.7).
-// Once [WithProviderSlugs] names the providers the upstream accepts, an
-// input item or content part under any other provider's slug is left
-// out, as are a reasoning item such a provider issued and an annotation
-// on output_text under such a slug (sections 1.6 and 4), and a request
-// member or tool under such a slug is refused (section 1.5). Without it
-// the adapter cannot know what stands behind the upstream and forwards
-// every item, member and tool as given. Items under a slug that names
-// no provider, and shared ones, are forwarded unchanged either way. The
-// request the caller passed is never changed.
 //
-// Once [WithIssuer] names who stands behind the upstream, every
-// reasoning item the upstream returns without an
-// openresponses-experimental.issuer is stamped with that issuer
-// (section 4), and an input reasoning item another issuer stamped is
-// left out unless [WithProviderSlugs] accepts that issuer.
+// The adapter has no provider of its own; whoever configures it says who
+// stands behind the upstream (section 1.6, pass-through adapters).
+// [WithIssuer] names the upstream's issuer and [WithAcceptedIssuers] the
+// issuers whose records it also takes. Once either is given:
+//
+//   - an input item, content part or annotation stamped with
+//     openresponses-experimental.issuer by any other issuer is left out,
+//     and a message left with no content is left out with it;
+//   - a reasoning item with no issuer that carries encrypted_content is
+//     left out, since nobody claimed its signed state (section 4);
+//   - a request member or tool under a slug that is not the upstream's,
+//     an accepted issuer's or the shared one is refused (section 1.5);
+//   - an unstamped item or part under a slug is forwarded: the adapter
+//     behind the upstream decides on it.
+//
+// Without either the adapter cannot know what stands behind the upstream
+// and forwards every item, member and tool as given. The request the
+// caller passed is never changed.
+//
+// With [WithIssuer] the adapter also stamps what the upstream returns
+// unstamped and is the upstream's own: reasoning items, and items,
+// content parts and annotations under the issuer's slug (section 4,
+// Writers).
 type ClientAdapter struct {
 	Client *Client
 
-	// configured is whether WithProviderSlugs was given, and providers
-	// are the slugs it named, without the dot.
+	// configured is whether WithIssuer or WithAcceptedIssuers was given.
 	configured bool
-	providers  []string
+	// accepted are the issuers WithAcceptedIssuers named, by IssuerName.
+	accepted []string
 	// issuer is what WithIssuer named, "" without it.
 	issuer string
 }
@@ -68,116 +77,123 @@ var _ Adapter = (*ClientAdapter)(nil)
 // AdapterOption configures a [ClientAdapter].
 type AdapterOption func(*ClientAdapter)
 
-// WithProviderSlugs names the providers whose extension items the
-// upstream accepts, by slug ("anthropic", or "anthropic." with the dot):
-// an Open Responses server over the Claude adapter takes "anthropic",
-// and a server that routes each model to its own adapter takes the slug
-// of each, since the adapter it routes to applies docs/extensions.md
-// section 1.6 itself. Items, content parts and reasoning under any other
-// provider's slug are left out. With no slugs the upstream accepts none,
-// and every provider's are left out, which is right for an upstream that
-// is a provider's own API. Without this option nothing is left out: an
-// upstream that is an Open Responses server over the Claude adapter
-// needs Claude's signed reasoning back, and the adapter cannot tell.
-func WithProviderSlugs(slugs ...string) AdapterOption {
-	return func(a *ClientAdapter) {
-		a.configured = true
-		for _, s := range slugs {
-			a.providers = append(a.providers, strings.TrimSuffix(s, "."))
-		}
-	}
-}
-
 // WithIssuer names who stands behind the upstream, as an
 // openresponses-experimental.issuer value, `<issuer>` or
 // `<issuer>/<variant>` ("openrouter", "ollama", "openai"), as
 // docs/extensions.md section 4 lets a client that knows it do.
 //
 // On output, a reasoning item the upstream returns with no issuer is
-// stamped with it: in a response, in a compacted output and in every
-// streamed event that carries an item or a response. An item the
-// upstream stamped keeps its own issuer, so an Open Responses server
-// over this library's adapters keeps theirs. Without the stamp an
-// adapter that replays unstamped reasoning as its own, as the Claude
-// adapter does, sends this upstream's encrypted_content to its provider,
-// which refuses it.
+// stamped with it, and so is an item, content part or annotation under
+// the issuer's slug (`openrouter.` for "openrouter"): in a response, in
+// a compacted output and in every streamed event that carries an item
+// or a response. A record the upstream stamped keeps its own issuer, so
+// an Open Responses server over this library's adapters keeps theirs.
 //
-// On input, a reasoning item stamped with another issuer is left out,
-// since its encrypted_content is not this upstream's to read (section 4,
-// rule 2), unless [WithProviderSlugs] names that issuer as one the
-// upstream accepts. Issuers are compared by their `<issuer>` part, as
-// for [WithProviderSlugs]. A reasoning item with no issuer is of
-// unknown origin and is forwarded, as before: records written before the
-// stamp carry none. An empty issuer is the same as not giving the
-// option.
+// On input, a record stamped with any issuer but this one and those
+// [WithAcceptedIssuers] names is left out, as the ClientAdapter type
+// says. Issuers compare by their `<issuer>` part ([SameIssuer]). An empty
+// issuer is the same as not giving the option.
 func WithIssuer(issuer string) AdapterOption {
-	return func(a *ClientAdapter) { a.issuer = issuer }
+	return func(a *ClientAdapter) {
+		a.issuer = issuer
+		a.configured = a.configured || issuer != ""
+	}
 }
 
-// providerSlugs are the slugs docs/extensions.md section 1.6 calls
-// provider slugs: the providers this library has adapters for, and
-// claudecli, the provider that runs the claude CLI, kept in its own
-// repository, whose transcript items (claudecli.session and the like) a
-// session carries when it moves off that provider.
-var providerSlugs = []string{"anthropic", "gemini", "chatcompletions", "claudecli"}
-
-// foreign reports whether name, a slug without its dot, names a provider
-// other than those the upstream accepts. Nothing is foreign until
-// [WithProviderSlugs] says what the upstream accepts.
-func (a *ClientAdapter) foreign(name string) bool {
-	return a.configured && slices.Contains(providerSlugs, name) && !slices.Contains(a.providers, name)
+// WithAcceptedIssuers names the issuers whose records the upstream takes
+// besides its own, by `<issuer>` ("anthropic", or "anthropic." as a
+// slug): an Open Responses server over the Claude adapter takes
+// "anthropic", and a server that routes each model to its own adapter
+// takes the issuer of each, since the adapter it routes to applies
+// docs/extensions.md section 1.6 itself. With no issuers the upstream
+// takes none but its own, which is right for an upstream that is a
+// provider's own API. Without this option and [WithIssuer] nothing is
+// left out: the adapter cannot tell what the upstream takes.
+func WithAcceptedIssuers(issuers ...string) AdapterOption {
+	return func(a *ClientAdapter) {
+		a.configured = true
+		for _, s := range issuers {
+			a.accepted = append(a.accepted, IssuerName(s))
+		}
+	}
 }
 
-// foreignType reports whether an item or content part type carries the
-// slug of a provider the upstream does not accept.
-func (a *ClientAdapter) foreignType(typ string) bool {
-	name, _, ok := strings.Cut(typ, ".")
-	return ok && a.foreign(name)
+// accepts reports whether the upstream takes a record issuer stamped.
+func (a *ClientAdapter) accepts(issuer string) bool {
+	return SameIssuer(issuer, a.issuer) || slices.Contains(a.accepted, IssuerName(issuer))
 }
 
-// foreignIssuer reports whether a reasoning item was issued by a
-// provider the upstream does not accept: <issuer> or <issuer>/<variant>
-// (section 4). With [WithIssuer], that is any issuer but the upstream's
-// own and those [WithProviderSlugs] accepts. An item with no issuer is
-// of unknown origin and is forwarded, as an upstream that does not stamp
-// its items needs.
-func (a *ClientAdapter) foreignIssuer(issuer string) bool {
-	if issuer == "" {
+// leaveOut reports whether a record stamped with issuer is left out of
+// the input: another issuer's, once the adapter is configured.
+func (a *ClientAdapter) leaveOut(issuer string) bool {
+	return a.configured && issuer != "" && !a.accepts(issuer)
+}
+
+// foreignMember reports whether a request member or tool type is a
+// setting for a provider the upstream does not take: under a slug that is
+// not the upstream's, an accepted issuer's or the shared one.
+func (a *ClientAdapter) foreignMember(name string) bool {
+	slug := TypeSlug(name)
+	if !a.configured || slug == "" || shared(slug) {
 		return false
 	}
-	name, _, _ := strings.Cut(issuer, "/")
-	if a.issuer != "" {
-		own, _, _ := strings.Cut(a.issuer, "/")
-		return name != own && !slices.Contains(a.providers, name)
-	}
-	return a.foreign(name)
+	return !a.accepts(slug)
 }
 
-// stamp returns item with [WithIssuer]'s issuer set when it is a
-// reasoning item that carries none, as a copy; any other item is
-// returned as it is.
+// own reports whether an unstamped type the upstream returned is its own
+// record under the slug of [WithIssuer]'s issuer.
+func (a *ClientAdapter) own(typ string) bool {
+	return a.issuer != "" && TypeSlug(typ) == IssuerName(a.issuer)
+}
+
+// stamp returns item with [WithIssuer]'s issuer set when it is the
+// upstream's own record and carries none: a reasoning item, or an item
+// under the issuer's slug, as a copy. A message's parts and annotations
+// under that slug are stamped in place: the item is the upstream's,
+// decoded for this call. Anything else is returned as it is.
 func (a *ClientAdapter) stamp(item Item) Item {
-	r, ok := item.(*ReasoningItem)
-	if !ok || a.issuer == "" || r.Issuer() != "" {
+	if a.issuer == "" {
 		return item
 	}
-	cp := *r
-	cp.Extra = cloneExtra(r.Extra)
-	cp.SetIssuer(a.issuer)
-	return &cp
+	switch it := item.(type) {
+	case *ReasoningItem:
+		if it.Issuer() == "" {
+			return StampItem(it, a.issuer)
+		}
+	case *UnknownItem:
+		if a.own(it.Type) && ItemIssuer(it) == "" {
+			return StampItem(it, a.issuer)
+		}
+	case *Message:
+		for i, c := range it.Content {
+			switch c := c.(type) {
+			case *UnknownContent:
+				if a.own(c.Type) && ContentIssuer(c) == "" {
+					it.Content[i] = StampContent(c, a.issuer)
+				}
+			case *OutputText:
+				for j, ann := range c.Annotations {
+					if a.own(ann.AnnotationType()) && AnnotationIssuer(ann) == "" {
+						c.Annotations[j] = StampAnnotation(ann, a.issuer)
+					}
+				}
+			}
+		}
+	}
+	return item
 }
 
-// stampItems stamps each reasoning item in items, in place: the items
-// are the upstream's, decoded for this call.
+// stampItems stamps each item in items, in place: the items are the
+// upstream's, decoded for this call.
 func (a *ClientAdapter) stampItems(items Items) {
 	for i, item := range items {
 		items[i] = a.stamp(item)
 	}
 }
 
-// stampEvent stamps the reasoning items an upstream event carries: the
-// item of response.output_item.added and .done, and the output of a
-// response the lifecycle events carry.
+// stampEvent stamps the records an upstream event carries: the item of
+// response.output_item.added and .done, and the output of a response the
+// lifecycle events carry.
 func (a *ClientAdapter) stampEvent(ev StreamEvent) {
 	if a.issuer == "" {
 		return
@@ -206,31 +222,31 @@ func (a *ClientAdapter) stampEvent(ev StreamEvent) {
 	}
 }
 
-// checkMembers refuses a request member or tool under the slug of a
-// provider the upstream does not accept, as docs/extensions.md section
-// 1.5 refuses a setting meant for another provider. Members in sorted
-// order, so the same request is refused for the same member.
+// checkMembers refuses a request member or tool [foreignMember] reports,
+// as docs/extensions.md section 1.5 refuses a setting meant for another
+// provider. Members in sorted order, so the same request is refused for
+// the same member.
 func (a *ClientAdapter) checkMembers(extra map[string]any, tools Tools) error {
 	for _, key := range slices.Sorted(maps.Keys(extra)) {
-		if a.foreignType(key) {
+		if a.foreignMember(key) {
 			return InvalidRequest(CodeUnsupportedParameter,
-				key+" is a setting for a provider the upstream does not accept", key)
+				key+" is a setting for a provider the upstream does not take", key)
 		}
 	}
 	for i, t := range tools {
-		if a.foreignType(t.ToolType()) {
+		if a.foreignMember(t.ToolType()) {
 			param := fmt.Sprintf("tools[%d].type", i)
 			return InvalidRequest(CodeUnsupportedParameter,
-				t.ToolType()+" is a tool of a provider the upstream does not accept", param)
+				t.ToolType()+" is a tool of a provider the upstream does not take", param)
 		}
 	}
 	return nil
 }
 
-// prepare returns the input to forward: the input with what [foreignType]
-// and [foreignIssuer] report left out, and a message left with no
-// content left out with it. It refuses a sidecar: reference first. The
-// items it changes are copies; input is not changed.
+// prepare returns the input to forward: the input without the records
+// [leaveOut] reports, an unclaimed reasoning item's signed state, and a
+// message left with no content. It refuses a sidecar: reference first.
+// The items it changes are copies; input is not changed.
 func (a *ClientAdapter) prepare(input Items) (Items, error) {
 	for i, item := range input {
 		if err := sidecarItem(item, fmt.Sprintf("input[%d]", i)); err != nil {
@@ -239,13 +255,12 @@ func (a *ClientAdapter) prepare(input Items) (Items, error) {
 	}
 	var out Items
 	for _, item := range input {
+		if a.leaveOut(ItemIssuer(item)) {
+			continue
+		}
 		switch it := item.(type) {
-		case *UnknownItem:
-			if a.foreignType(it.Type) {
-				continue
-			}
 		case *ReasoningItem:
-			if a.foreignIssuer(it.Issuer()) {
+			if a.configured && it.Issuer() == "" && it.EncryptedContent != "" {
 				continue
 			}
 		case *Message:
@@ -275,22 +290,20 @@ func (a *ClientAdapter) prepare(input Items) (Items, error) {
 	return out, nil
 }
 
-// keep returns contents without the parts [foreignType] reports, and
+// keep returns contents without the parts [leaveOut] reports, and
 // output_text without such annotations, and whether anything was left
 // out. A part it changes is a copy.
 func (a *ClientAdapter) keep(contents Contents) (Contents, bool) {
 	kept := Contents{}
 	changed := false
 	for _, c := range contents {
-		switch c := c.(type) {
-		case *UnknownContent:
-			if a.foreignType(c.Type) {
-				changed = true
-				continue
-			}
-		case *OutputText:
-			if anns := a.keepAnnotations(c.Annotations); len(anns) != len(c.Annotations) {
-				cp := *c
+		if a.leaveOut(ContentIssuer(c)) {
+			changed = true
+			continue
+		}
+		if t, ok := c.(*OutputText); ok {
+			if anns := a.keepAnnotations(t.Annotations); len(anns) != len(t.Annotations) {
+				cp := *t
 				cp.Annotations = anns
 				kept = append(kept, &cp)
 				changed = true
@@ -302,13 +315,13 @@ func (a *ClientAdapter) keep(contents Contents) (Contents, bool) {
 	return kept, changed
 }
 
-// keepAnnotations returns annotations without those under a provider's
-// slug the upstream does not accept, such as Claude's citation
-// locations, which another upstream refuses as an unknown type.
+// keepAnnotations returns annotations without those [leaveOut] reports,
+// such as Claude's citation locations, which another upstream refuses as
+// an unknown type.
 func (a *ClientAdapter) keepAnnotations(anns Annotations) Annotations {
 	kept := Annotations{}
 	for _, ann := range anns {
-		if a.foreignType(ann.AnnotationType()) {
+		if a.leaveOut(AnnotationIssuer(ann)) {
 			continue
 		}
 		kept = append(kept, ann)

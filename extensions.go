@@ -18,8 +18,10 @@ const (
 	// MemberEffort is a member of the request's reasoning object asking
 	// for an effort above xhigh (docs/extensions.md, section 3).
 	MemberEffort = ExtensionSlug + "effort"
-	// MemberIssuer is a member of a reasoning item naming who issued its
-	// encrypted_content (section 4).
+	// MemberIssuer is a member of an item, content part or annotation
+	// naming the provider whose own record it is, such as who issued a
+	// reasoning item's encrypted_content (sections 1.6 and 4). See
+	// [ItemIssuer] and [StampItem].
 	MemberIssuer = ExtensionSlug + "issuer"
 	// MemberCacheWriteTokens is a member of usage.input_tokens_details
 	// counting the input tokens written to the prompt cache (section 5).
@@ -72,7 +74,9 @@ func (r *ReasoningConfig) SetExtendedEffort(effort string) {
 
 // Issuer returns the reasoning item's [MemberIssuer], `<issuer>` or
 // `<issuer>/<variant>`, or "" when the item carries none and who issued
-// its encrypted_content is unknown. Compare the whole string.
+// its encrypted_content is unknown. An adapter sends its signed state
+// only when the issuer is its own by [SameIssuer]. It reads what
+// [ItemIssuer] reads.
 func (r *ReasoningItem) Issuer() string {
 	v, _ := r.Extra[MemberIssuer].(string)
 	return v

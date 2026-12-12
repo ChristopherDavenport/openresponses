@@ -362,10 +362,13 @@ func TestEncodeErrors(t *testing.T) {
 		{"compaction", openresponses.Request{Input: openresponses.Items{&openresponses.Compaction{EncryptedContent: "x"}}}, openresponses.CodeUnsupportedParameter, "input[0].type"},
 		{"item of no provider", openresponses.Request{Input: openresponses.Items{&openresponses.UnknownItem{Type: "acme.thing"}}}, openresponses.CodeUnsupportedParameter, "input[0].type"},
 		{"part of no provider", openresponses.Request{Input: openresponses.Items{openresponses.UserMessage(&openresponses.InputText{Text: "a"}, &openresponses.UnknownContent{Type: "acme.thing"})}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
-		{"system image after a foreign part", openresponses.Request{Input: openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{&openresponses.UnknownContent{Type: "gemini.thought"}, &openresponses.InputImage{ImageURL: "https://x/a.png"}}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
+		{"unstamped item under another slug", openresponses.Request{Input: openresponses.Items{&openresponses.UnknownItem{Type: "anthropic.redacted_thinking"}}}, openresponses.CodeUnsupportedParameter, "input[0].type"},
+		{"unstamped part under another slug", openresponses.Request{Input: openresponses.Items{openresponses.UserMessage(&openresponses.InputText{Text: "a"}, &openresponses.UnknownContent{Type: "claudecli.thing"})}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
+		{"system image after a foreign part", openresponses.Request{Input: openresponses.Items{&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{openresponses.StampContent(&openresponses.UnknownContent{Type: "gemini.thought"}, "gemini"), &openresponses.InputImage{ImageURL: "https://x/a.png"}}}}}, openresponses.CodeUnsupportedParameter, "input[0].content[1].type"},
 		{"previous response", openresponses.Request{PreviousResponseID: "resp_1"}, openresponses.CodePreviousResponseNotFound, "previous_response_id"},
 		{"another provider's member", openresponses.Request{Extra: map[string]any{"anthropic.top_k": 5}}, openresponses.CodeUnsupportedParameter, "anthropic.top_k"},
 		{"the claude CLI provider's member", openresponses.Request{Extra: map[string]any{"claudecli.session_id": "s"}}, openresponses.CodeUnsupportedParameter, "claudecli.session_id"},
+		{"unclaimed slug's member", openresponses.Request{Extra: map[string]any{"acme.trace": "t"}}, openresponses.CodeUnsupportedParameter, "acme.trace"},
 		{"another provider's member, sorted first", openresponses.Request{Extra: map[string]any{"top_k": 5, "gemini.b": 1, "anthropic.a": 1}}, openresponses.CodeUnsupportedParameter, "anthropic.a"},
 	}
 	for _, tc := range cases {
@@ -377,15 +380,16 @@ func TestEncodeErrors(t *testing.T) {
 }
 
 // TestEncodeForeignSlug pins docs/extensions.md section 1.6: an item or
-// content part under another provider's slug is left out, wherever it
-// sits, and the request is sent without it rather than refused. A
-// message left with nothing to send is not sent.
+// content part another issuer stamped is left out, wherever it sits, and
+// the request is sent without it rather than refused. A message left with
+// nothing to send is not sent. Each record here is stamped with the
+// issuer its slug names.
 func TestEncodeForeignSlug(t *testing.T) {
-	item := func(typ string) *openresponses.UnknownItem {
-		return &openresponses.UnknownItem{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
+	item := func(typ string) openresponses.Item {
+		return openresponses.StampItem(&openresponses.UnknownItem{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}, openresponses.TypeSlug(typ))
 	}
-	part := func(typ string) *openresponses.UnknownContent {
-		return &openresponses.UnknownContent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
+	part := func(typ string) openresponses.Content {
+		return openresponses.StampContent(&openresponses.UnknownContent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}, openresponses.TypeSlug(typ))
 	}
 	body := wire(t, testAdapter(), openresponses.Request{Input: openresponses.Items{
 		&openresponses.Message{Role: openresponses.RoleSystem, Content: openresponses.Contents{part("anthropic.tool_reference")}},
@@ -448,13 +452,40 @@ func TestEncodeSidecarMedia(t *testing.T) {
 }
 
 // TestEncodeProviderMemberWithExtra pins docs/extensions.md section 1.5:
-// WithExtra forwards unknown members, but not one under another
-// provider's slug, which is refused.
+// WithExtra forwards unknown members, but not one under a slug other than
+// this adapter's and the shared one, which is refused.
 func TestEncodeProviderMemberWithExtra(t *testing.T) {
 	_, err := testAdapter(WithExtra()).encodeRequest(openresponses.Request{Extra: map[string]any{"gemini.cached_content": "c", "top_k": 5}})
 	wantErr(t, err, openresponses.CodeUnsupportedParameter, "gemini.cached_content")
-	body := wire(t, testAdapter(WithExtra()), openresponses.Request{Extra: map[string]any{"top_k": 5, "acme.trace": "t"}})
-	if body["top_k"] != float64(5) || body["acme.trace"] != "t" {
+	_, err = testAdapter(WithExtra()).encodeRequest(openresponses.Request{Extra: map[string]any{"acme.trace": "t"}})
+	wantErr(t, err, openresponses.CodeUnsupportedParameter, "acme.trace")
+	body := wire(t, testAdapter(WithExtra()), openresponses.Request{Extra: map[string]any{"top_k": 5}})
+	if body["top_k"] != float64(5) {
 		t.Fatalf("body = %v", body)
 	}
+}
+
+// TestEncodeReasoningIssuer pins docs/extensions.md section 4 for this
+// adapter: reasoning another issuer stamped is left out, its own and
+// unstamped reasoning go to the replay field.
+func TestEncodeReasoningIssuer(t *testing.T) {
+	reasoning := func(text, issuer string) openresponses.Item {
+		r := &openresponses.ReasoningItem{Summary: openresponses.Contents{&openresponses.SummaryText{Text: text}}, EncryptedContent: "sig"}
+		r.SetIssuer(issuer)
+		return r
+	}
+	body := wire(t, testAdapter(WithReasoningReplay("reasoning_content")), openresponses.Request{Input: openresponses.Items{
+		openresponses.UserText("Hi"),
+		reasoning("theirs.", "anthropic"),
+		reasoning("ours.", "chatcompletions"),
+		reasoning("variant.", "chatcompletions/x"),
+		reasoning("unknown.", ""),
+		openresponses.AssistantText("Hello"),
+		openresponses.UserText("Again"),
+	}})
+	sameJSON(t, body["messages"], `[
+		{"role":"user","content":"Hi"},
+		{"role":"assistant","content":"Hello","reasoning_content":"ours.variant.unknown."},
+		{"role":"user","content":"Again"}
+	]`)
 }

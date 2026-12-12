@@ -157,11 +157,11 @@ func (a *Adapter) encodeRequest(req openresponses.Request) (*body, error) {
 		// here means it has none, and the endpoint keeps no state.
 		return nil, openresponses.PreviousResponseNotFound(req.PreviousResponseID)
 	}
-	// A member under another provider's slug is a setting for a provider
-	// this protocol cannot honour (docs/extensions.md section 1.5), with
-	// or without WithExtra.
+	// A member under a slug other than this adapter's and the shared one
+	// is a setting for a provider this protocol cannot honour
+	// (docs/extensions.md section 1.5), with or without WithExtra.
 	for _, key := range slices.Sorted(maps.Keys(req.Extra)) {
-		if foreign(key) {
+		if openresponses.ForeignMember(issuer, key) {
 			return nil, openresponses.InvalidRequest(openresponses.CodeUnsupportedParameter,
 				fmt.Sprintf("%s is a setting for another provider, which the Chat Completions protocol cannot honour", key), key)
 		}
@@ -252,44 +252,29 @@ func invalid(param, message string) *openresponses.Error {
 	return openresponses.InvalidRequest(openresponses.CodeInvalidValue, message, param)
 }
 
-// providerSlugs are the slugs of the other providers docs/extensions.md
-// section 1.6 names: the other adapters in this repository, and
-// claudecli., the provider that runs the claude CLI, kept in its own
-// repository. An input item or content part under one is that
-// provider's own, and a request member under one is a setting for that
-// provider.
-var providerSlugs = []string{"anthropic.", "gemini.", "claudecli."}
+// issuer is this adapter's openresponses-experimental.issuer and the slug
+// of its own extensions (docs/extensions.md sections 1.6 and 4).
+const issuer = "chatcompletions"
 
-// foreign reports whether an item or content part type carries another
-// provider's slug (docs/extensions.md section 1.6). Such an item is that
-// provider's record of its own output, which no Chat Completions model
-// can read, and it is left out of the request rather than refused: a
-// transcript that moves between providers keeps it for the provider it
-// came from.
-func foreign(typ string) bool {
-	for _, s := range providerSlugs {
-		if strings.HasPrefix(typ, s) {
-			return true
-		}
-	}
-	return false
+// leftOutPart reports whether c is another issuer's record, which is left
+// out of the request rather than refused (docs/extensions.md section
+// 1.6): a transcript that moves between providers keeps it for the
+// provider it came from. A part under another slug that no issuer
+// stamped is not left out; the mapping refuses it as unsupported.
+func leftOutPart(c openresponses.Content) bool {
+	return openresponses.ForeignRecord(issuer, c.ContentType(), openresponses.ContentIssuer(c)) == openresponses.RecordLeaveOut
 }
 
-// foreignPart reports whether c is a content part [foreign] leaves out.
-func foreignPart(c openresponses.Content) bool {
-	u, ok := c.(*openresponses.UnknownContent)
-	return ok && foreign(u.Type)
-}
-
-// leftOut reports whether item is left out of the request whole: an
-// item under another provider's slug, or a message whose every part is.
-// A message that had no content to begin with is sent as it was.
+// leftOut reports whether item is left out of the request whole: an item
+// another issuer stamped, such as its reasoning, or a message whose every
+// part is left out. A message that had no content to begin with is sent
+// as it was.
 func leftOut(item openresponses.Item) bool {
-	switch it := item.(type) {
-	case *openresponses.UnknownItem:
-		return foreign(it.Type)
-	case *openresponses.Message:
-		return len(it.Content) > 0 && !slices.ContainsFunc(it.Content, func(c openresponses.Content) bool { return !foreignPart(c) })
+	if openresponses.ForeignRecord(issuer, item.ItemType(), openresponses.ItemIssuer(item)) == openresponses.RecordLeaveOut {
+		return true
+	}
+	if it, ok := item.(*openresponses.Message); ok {
+		return len(it.Content) > 0 && !slices.ContainsFunc(it.Content, func(c openresponses.Content) bool { return !leftOutPart(c) })
 	}
 	return false
 }
@@ -385,7 +370,7 @@ func (a *Adapter) encodeInput(req openresponses.Request) ([]message, error) {
 			case openresponses.RoleAssistant:
 				m := assistant()
 				for j, c := range it.Content {
-					if foreignPart(c) {
+					if leftOutPart(c) {
 						continue
 					}
 					switch c := c.(type) {
@@ -452,7 +437,7 @@ func encodeOutput(out openresponses.FunctionCallOutputData, p string) (string, [
 	var media []part
 	for j, c := range out.Parts {
 		pp := fmt.Sprintf("%s[%d]", p, j)
-		if foreignPart(c) {
+		if leftOutPart(c) {
 			continue
 		}
 		switch c := c.(type) {
@@ -499,7 +484,7 @@ func appendText(m *message, text string) {
 func textOnly(contents openresponses.Contents, p string) (string, error) {
 	var out strings.Builder
 	for j, c := range contents {
-		if foreignPart(c) {
+		if leftOutPart(c) {
 			continue
 		}
 		switch c := c.(type) {
@@ -517,13 +502,13 @@ func textOnly(contents openresponses.Contents, p string) (string, error) {
 }
 
 // encodeParts maps user content: a bare string when it is one text part,
-// otherwise an array of text, image_url and file parts. A part under
-// another provider's slug is left out (see [foreign]).
+// otherwise an array of text, image_url and file parts. Another issuer's
+// part is left out (see [leftOutPart]).
 func encodeParts(contents openresponses.Contents, p string) (any, error) {
 	parts := make([]part, 0, len(contents))
 	for j, c := range contents {
 		pp := fmt.Sprintf("%s[%d]", p, j)
-		if foreignPart(c) {
+		if leftOutPart(c) {
 			continue
 		}
 		if t, ok := c.(*openresponses.InputText); ok {
