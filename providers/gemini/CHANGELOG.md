@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.24 - 2026-12-12
 
 ### Behaviour change
 

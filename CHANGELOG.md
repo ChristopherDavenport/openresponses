@@ -5,7 +5,7 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
-## Unreleased
+## v0.0.24 - 2026-12-12
 
 - **Breaking.** One issuer rule for a provider's own records
   (docs/extensions.md sections 1.5, 1.6 and 4), replacing the lists of
