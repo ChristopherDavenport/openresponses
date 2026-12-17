@@ -284,6 +284,8 @@ The other efforts:
   Fable or Mythos ID is `ThinkingAlwaysOn` whatever its version. An ID
   with no version after `claude-`, such as an inference profile ARN, is
   `ThinkingAdaptive`, the encoding most current models take.
+  `ThinkingFor(model)` returns the encoding an ID reads as, for a client
+  that has to know before it sends whether `none` is refused.
 
 ### Requests Claude refuses thinking with
 
