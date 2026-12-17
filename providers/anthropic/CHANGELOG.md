@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.25 - 2026-12-17
 
 - Added `ThinkingFor`, the effort encoding a model ID reads as under
   `ThinkingAuto`. A client can tell from it that the adapter refuses
