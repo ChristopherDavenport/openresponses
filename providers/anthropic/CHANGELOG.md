@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Added `ThinkingFor`, the effort encoding a model ID reads as under
+  `ThinkingAuto`. A client can tell from it that the adapter refuses
+  effort `none` for a model (`ThinkingAlwaysOn`) when `Describe` cannot
+  answer, as behind a gateway that has no `GET /v1/models/{model}`.
+
 ## v0.0.24 - 2026-12-12
 
 ### Behaviour change

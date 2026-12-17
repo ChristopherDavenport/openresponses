@@ -253,7 +253,7 @@ func encodeConfig(req openresponses.Request, cfg config) (sdk.MessageNewParams, 
 
 	thinking := cfg.thinking
 	if thinking == ThinkingAuto {
-		thinking = thinkingFor(req.Model)
+		thinking = ThinkingFor(req.Model)
 	}
 	if err := encodeReasoning(req.Reasoning, req.Model, thinking, thinkingConflict(req), &p); err != nil {
 		return p, err
@@ -390,8 +390,12 @@ func thinkingBudget(effort sdk.OutputConfigEffort, maxTokens int64) int64 {
 	return b
 }
 
-// thinkingFor derives the effort encoding from a model ID, for
-// [ThinkingAuto], by the README's table. The family is the first of
+// ThinkingFor derives the effort encoding from a model ID, as
+// [ThinkingAuto] does, by the README's table; it never returns
+// ThinkingAuto. It is exported for a client that fits an effort to the
+// model before it sends a request and cannot ask [Adapter.Describe],
+// such as one behind a gateway without the models endpoint: the adapter
+// refuses none for a model that is [ThinkingAlwaysOn]. The family is the first of
 // opus, sonnet, haiku, fable and mythos after "claude-"; the version is
 // the first number after "claude-" and the one after it when that is a
 // one- or two-digit minor version, with - or . between them. So
@@ -400,7 +404,7 @@ func thinkingBudget(effort sdk.OutputConfigEffort, maxTokens int64) int64 {
 // us.anthropic.claude-haiku-4-5-20251001-v1:0 all read. An ID that names
 // no version is taken to take adaptive thinking with none disabled,
 // which most current models accept.
-func thinkingFor(model string) Thinking {
+func ThinkingFor(model string) Thinking {
 	i := strings.Index(model, "claude-")
 	if i < 0 {
 		return ThinkingAdaptive

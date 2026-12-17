@@ -576,8 +576,8 @@ func TestThinkingFor(t *testing.T) {
 		"": ThinkingAdaptive,
 	}
 	for model, want := range cases {
-		if got := thinkingFor(model); got != want {
-			t.Errorf("thinkingFor(%q) = %d, want %d", model, got, want)
+		if got := ThinkingFor(model); got != want {
+			t.Errorf("ThinkingFor(%q) = %d, want %d", model, got, want)
 		}
 	}
 }

@@ -33,7 +33,7 @@ func (a *Adapter) Describe(ctx context.Context, model string) (*openresponses.In
 	}
 	thinking := a.thinking
 	if thinking == ThinkingAuto {
-		thinking = thinkingFor(model)
+		thinking = ThinkingFor(model)
 	}
 	return describe(m, thinking != ThinkingAlwaysOn), nil
 }
