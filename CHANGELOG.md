@@ -5,7 +5,7 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
-## Unreleased
+## v0.0.27 - 2026-12-18
 
 - New member `openresponses-experimental.is_error` on any
   function_call_output (docs/extensions.md section 9.1): the output is

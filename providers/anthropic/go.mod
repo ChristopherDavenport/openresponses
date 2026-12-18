@@ -3,7 +3,7 @@ module github.com/ChristopherDavenport/openresponses/providers/anthropic
 go 1.25.0
 
 require (
-	github.com/ChristopherDavenport/openresponses v0.0.26
+	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/anthropics/anthropic-sdk-go/v2 v2.10.0
 )
 
