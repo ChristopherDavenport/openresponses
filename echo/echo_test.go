@@ -117,13 +117,14 @@ func TestEchoPresentsLateOutput(t *testing.T) {
 	a := &Adapter{}
 	call := &openresponses.FunctionCall{CallID: "c1", Name: "work", Arguments: "{}"}
 	late := openresponses.MarkLate(openresponses.NewFunctionCallOutput("c1", "done"), openresponses.LateCompleted, "t1")
-	req := openresponses.Request{Model: "m", Input: openresponses.Items{openresponses.UserText("go"), call, late}}
+	req := openresponses.Request{Model: "m", Input: openresponses.Items{openresponses.UserText("go"), call,
+		openresponses.MarkInterim(openresponses.NewFunctionCallOutput("c1", "started"), "t1"), late}}
 	resp, err := a.Create(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ps, err := openresponses.ResponsePresentations(resp)
-	if err != nil || len(ps) != 1 || ps[0].By != "echo" || ps[0].Of[0] != 2 {
+	if err != nil || len(ps) != 1 || ps[0].By != "echo" || ps[0].Of[0] != 3 {
 		t.Fatalf("presentations = %#v, %v", ps, err)
 	}
 	// The frame is the last user message, so it is what echo repeats.

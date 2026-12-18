@@ -133,3 +133,21 @@ func TestPresentMalformedMember(t *testing.T) {
 		t.Fatalf("upstream called %d times", calls)
 	}
 }
+
+// A late output that is its call's only output answers the call.
+func TestPresentSoleLateOutputStays(t *testing.T) {
+	var bodies []string
+	a := newAdapter(t, capture(&bodies, cannedReply()))
+	req := lateRequest()
+	req.Input = openresponses.Items{req.Input[0], req.Input[1], req.Input[4]}
+	resp, err := a.Create(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(bodies[0], `"type":"tool_result"`) != 1 || strings.Contains(bodies[0], "late result") || !strings.Contains(bodies[0], "done") {
+		t.Fatalf("body = %s", bodies[0])
+	}
+	if _, ok := resp.Extra[openresponses.MemberPresentations]; ok {
+		t.Fatalf("presentations on the response: %v", resp.Extra)
+	}
+}

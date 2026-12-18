@@ -7,7 +7,8 @@
   adapter runs `openresponses.Present` with issuer `gemini` before it
   encodes `input`, sends the offer, handed-back presentation or default
   frame in its place, and reports what it sent as
-  `openresponses-experimental.presentations` on the response.
+  `openresponses-experimental.presentations` on the response. A late
+  output that is the only output of its call stays that call's result.
 
 ## v0.0.24 - 2026-12-12
 

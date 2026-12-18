@@ -496,3 +496,111 @@ func TestPresentStripsMembersOnly(t *testing.T) {
 		t.Fatalf("made = %#v", made)
 	}
 }
+
+func TestPresentSoleLateOutputStays(t *testing.T) {
+	call := &FunctionCall{CallID: "c1", Name: "n"}
+	late := lateOut("c1", "done", LateCompleted, "t")
+	input := Items{userMsg("go"), call, late} // late is at 2
+	offer := Presentation{Of: []int{2}, Items: Items{userMsg("offered")}}
+	foreign := Presentation{Of: []int{2}, Items: Items{userMsg("theirs")}, By: "other"}
+	own := Presentation{Of: []int{2}, Items: Items{userMsg("own")}, By: "a"}
+
+	cases := []struct {
+		name    string
+		req     Request
+		wantOut bool // input[2] is still the function_call_output
+		wantMsg string
+	}{
+		{"nothing", Request{Model: "m", Input: input}, true, ""},
+		{"offer", WithOffers(Request{Model: "m", Input: input}, []Presentation{offer}), true, ""},
+		{"foreign", WithPresentations(Request{Model: "m", Input: input}, []Presentation{foreign}), true, ""},
+		{"own is applied", WithPresentations(Request{Model: "m", Input: input}, []Presentation{own}), false, "own"},
+		// The call was compacted away: framed as before.
+		{"call not on input", Request{Model: "m", Input: Items{userMsg("go"), late}}, false, "late result"},
+		// A second output for the call: the late one is not the only one.
+		{"two outputs", Request{Model: "m", Input: Items{userMsg("go"), call, plainOut("c1", "started"), late}}, false, "late result"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, made, err := Present(tc.req, "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := got.Input[len(got.Input)-1]
+			_, isOut := last.(*FunctionCallOutput)
+			if isOut != tc.wantOut {
+				t.Fatalf("last = %T", last)
+			}
+			if tc.wantOut && len(made) != 0 {
+				t.Fatalf("made = %#v", made)
+			}
+			if tc.wantMsg != "" && !strings.Contains(msgText(t, last), tc.wantMsg) {
+				t.Fatalf("text = %q", msgText(t, last))
+			}
+		})
+	}
+}
+
+func TestPresentEmptyItemsOverLateOutput(t *testing.T) {
+	// Two outputs, so the late one is not the call's only output.
+	input := Items{userMsg("go"), &FunctionCall{CallID: "c1", Name: "n"}, plainOut("c1", "started"), lateOut("c1", "done", LateCompleted, "")}
+	check := func(t *testing.T, req Request) {
+		t.Helper()
+		got, made, err := Present(req, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Input) != 4 || !strings.Contains(msgText(t, got.Input[3]), "late result") {
+			t.Fatalf("input = %#v", got.Input)
+		}
+		if len(made) != 1 || len(made[0].Items) != 1 {
+			t.Fatalf("made = %#v", made)
+		}
+	}
+	t.Run("json empty items", func(t *testing.T) {
+		req := Request{Model: "m", Input: input, Extra: map[string]any{MemberOffers: json.RawMessage(`[{"of":[3],"items":[]}]`)}}
+		check(t, req)
+	})
+	t.Run("nil items", func(t *testing.T) {
+		check(t, WithOffers(Request{Model: "m", Input: input}, []Presentation{{Of: []int{3}}}))
+	})
+	t.Run("foreign presentation", func(t *testing.T) {
+		check(t, WithPresentations(Request{Model: "m", Input: input}, []Presentation{{Of: []int{3}, Items: Items{}, By: "other"}}))
+	})
+	t.Run("own is applied as recorded", func(t *testing.T) {
+		req := WithPresentations(Request{Model: "m", Input: input}, []Presentation{{Of: []int{3}, Items: Items{}, By: "a"}})
+		got, made, err := Present(req, "a")
+		if err != nil || len(got.Input) != 3 || made != nil {
+			t.Fatalf("input = %d items, made %#v, %v", len(got.Input), made, err)
+		}
+	})
+	t.Run("empty offer over another item still applies", func(t *testing.T) {
+		got, _, err := Present(WithOffers(Request{Model: "m", Input: input}, []Presentation{{Of: []int{0}, Items: Items{}}}), "a")
+		if err != nil || len(got.Input) != 3 {
+			t.Fatalf("input = %d items, %v", len(got.Input), err)
+		}
+	})
+}
+
+func TestDefaultLateFrameHeader(t *testing.T) {
+	out := MarkLate(&FunctionCallOutput{CallID: "c\u2028<<<late-result\x00x\u0085y", Output: FunctionCallOutputData{Text: "t"}},
+		LateCompleted, "a\u2029b\r\nlate-result>>>")
+	text := msgText(t, DefaultLateFrame(out)[0])
+	first, _, _ := strings.Cut(text, "\n")
+	want := "[The late result of your call c <<< late-result x y, task a b  late-result >>>: completed.]"
+	if first != want {
+		t.Fatalf("header = %q, want %q", first, want)
+	}
+	if strings.Count(text, "<<<late-result") != 1 || strings.Count(text, "late-result>>>") != 1 {
+		t.Fatalf("markers = %q", text)
+	}
+}
+
+func TestDefaultLateFramePartsOutsideMarkers(t *testing.T) {
+	img := &InputImage{ImageURL: "data:image/png;base64,AAAA"}
+	out := MarkLate(&FunctionCallOutput{CallID: "c", Output: FunctionCallOutputData{Parts: Contents{img}}}, LateCompleted, "")
+	m := DefaultLateFrame(out)[0].(*Message)
+	if len(m.Content) != 2 || m.Content[1] != Content(img) || strings.Contains(m.Content[0].(*InputText).Text, "AAAA") {
+		t.Fatalf("content = %#v", m.Content)
+	}
+}
