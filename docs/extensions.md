@@ -705,8 +705,9 @@ extension item's does, is in 1.2.
 
 ## 9. A late output and how it was presented
 
-Proposed, not implemented: nothing in this repository reads or writes
-these members yet.
+The root package implements 9.1, 9.3 and `Present` (`late.go`). The
+adapters do not call `Present` yet; they follow, and the two entries in
+the table of members stay `proposed` until they do.
 
 **Gap.** A function call's work can outlast its turn: the tool answers
 at once that the work was started, the model goes on, and the result
@@ -809,8 +810,13 @@ Two members with one shape, a list of
   late output calls it before it encodes `input`; every adapter in
   this repository is one such today, and `ClientAdapter` is too unless
   told its upstream takes late outputs.
-- `Validate` accepts a second output for a call only when it carries
-  `late`.
+- `Validate` does not reject a second output for a call, whether or not
+  it carries `late`, since callers rely on that. It checks the form of
+  `interim` and `late` on a `function_call_output` (`late.status` is
+  one of the three values, `task` a string) and of `offers` and
+  `presentations` on the request: lists of entries with a non-empty,
+  ascending `of` in range of `input`, no position twice, and `items`
+  present. With a `previous_response_id` the range is not checked.
 
 **Missing from the specification.** An output that arrives after its
 call's turn; and any statement, from the server, of what it sent the

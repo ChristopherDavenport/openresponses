@@ -5,6 +5,19 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- Late outputs and presentations (docs/extensions.md section 9). New
+  root members `openresponses-experimental.interim` and `.late` on a
+  function_call_output, `.offers` and `.presentations` on a request,
+  `.presentations` on a response. New root API: `Interim`, `Late`,
+  `Presentation`, `ItemInterim`, `ItemLate`, `MarkInterim`, `MarkLate`,
+  `RequestOffers`, `RequestPresentations`, `WithOffers`,
+  `WithPresentations`, `ResponsePresentations`,
+  `SetResponsePresentations`, `DefaultLateFrame` and `Present` (with
+  `PresentKeep`). `Request.Validate` checks the form of the members.
+  No adapter calls `Present` yet.
+
 ## v0.0.25 - 2026-12-17
 
 - providers/anthropic: `ThinkingFor`, the effort encoding a model ID
