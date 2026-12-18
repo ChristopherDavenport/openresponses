@@ -777,9 +777,14 @@ func decodeArguments(s string) (map[string]any, error) {
 // encodeFunctionOutput builds the tool_result block. Text and media parts
 // are carried as content; the tool_use_id is the call_id, which is the
 // id Claude issued when the call came from this adapter, rewritten as
-// [toolUseID] says when it is not.
+// [toolUseID] says when it is not. An output marked
+// [openresponses.MemberIsError] sets is_error.
 func encodeFunctionOutput(out *openresponses.FunctionCallOutput, p string) (sdk.ContentBlockParamUnion, error) {
 	result := sdk.ToolResultBlockParam{ToolUseID: toolUseID(out.CallID)}
+	if openresponses.ItemIsError(out) {
+		// MemberIsError is MCP's isError; Messages has is_error.
+		result.IsError = param.NewOpt(true)
+	}
 	if out.Output.Parts == nil {
 		if out.Output.Text != "" {
 			result.Content = []sdk.ToolResultBlockParamContentUnion{{OfText: &sdk.TextBlockParam{Text: out.Output.Text}}}

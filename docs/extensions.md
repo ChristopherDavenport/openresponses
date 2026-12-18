@@ -26,7 +26,7 @@ as in RFC 2119.
 | [`context_length_exceeded`](#6-error-codes) | error `code` value | #61 | in the set, as a code |
 | [`insufficient_quota`](#6-error-codes) | error `code` value | #73 | in the set, as a code |
 | [`openresponses-experimental.model_info`](#7-model-information) | `GET /models/{model}` model object | #51 | in the set |
-| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | in the set |
+| [`openresponses-experimental.interim`, `openresponses-experimental.late`, `openresponses-experimental.is_error`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | in the set |
 | [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | in the set |
 | [Retryability](#8-not-in-the-set) | none | #58 | not needed |
 | [Refusal category](#8-not-in-the-set) | `incomplete_details` | #59 | provider slug instead |
@@ -746,7 +746,20 @@ that cannot send it so says what it sent instead.
   too; it need not follow either directly. It MUST NOT stand between
   a function call and that call's outputs in its turn, nor inside a
   run of parallel outputs: it follows them.
-- **Writers.** A client writes both. A `late` output is the only case
+- `openresponses-experimental.is_error`, on any `function_call_output`,
+  inline or late: the JSON boolean `true`. The tool ran and answered,
+  and the answer says it failed; the equivalent of MCP's `isError:
+  true` on a tool result. It is not a status: under the MCP tasks
+  extension a task whose tool result has `isError: true` still ends
+  `completed`, so a `late` output may be `late.status: completed` and
+  an error at once. A writer leaves the member out when the output is
+  not an error; a reader treats absent and `false` alike. Any other
+  value is invalid. An adapter whose provider has an equivalent maps
+  it (the Anthropic adapter sets `is_error` on the `tool_result`); one
+  that has none drops the member from the wire and sends the output's
+  text unchanged. The default frame (9.2) says "with an error" after
+  the status.
+- **Writers.** A client writes the members. A `late` output is the only case
   in which `input` holds two outputs with one `call_id`.
 - **Readers.** A reader that does not know `late` sees a second output
   for a call; a server that maps onto a provider MUST NOT send it so
@@ -846,8 +859,9 @@ Two members with one shape, a list of
   no place for it.
 - `Validate` does not reject a second output for a call, whether or not
   it carries `late`, since callers rely on that. It checks the form of
-  `interim` and `late` on a `function_call_output` (`late.status` is
-  one of the three values, `task` a string) and of `offers` and
+  `interim`, `late` and `is_error` on a `function_call_output`
+  (`late.status` is one of the three values, `task` a string,
+  `is_error` a boolean) and of `offers` and
   `presentations` on the request: lists of entries with a non-empty,
   ascending `of` in range of `input`, no position twice, and `items`
   present. With a `previous_response_id` the range is not checked.

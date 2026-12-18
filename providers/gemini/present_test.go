@@ -149,3 +149,32 @@ func TestPresentSoleLateOutputStays(t *testing.T) {
 		t.Fatalf("presentations on the response: %v", resp.Extra)
 	}
 }
+
+func isErrorRequest(marked bool) openresponses.Request {
+	call := &openresponses.FunctionCall{CallID: "c1", Name: "work", Arguments: "{}"}
+	out := &openresponses.FunctionCallOutput{CallID: "c1", Output: openresponses.FunctionCallOutputData{Text: "boom"}}
+	if marked {
+		out = openresponses.MarkError(out)
+	}
+	req := hello()
+	req.Input = openresponses.Items{openresponses.UserText("go"), call, out}
+	return req
+}
+
+func TestIsErrorOutput(t *testing.T) {
+	var bodies []string
+	a := newAdapter(t, capture(&bodies, cannedReply()))
+	for _, marked := range []bool{true, false} {
+		if _, err := a.Create(context.Background(), isErrorRequest(marked)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, b := range bodies {
+		if strings.Contains(b, "is_error") || strings.Contains(b, "openresponses-experimental") || !strings.Contains(b, "boom") {
+			t.Fatalf("body %d = %s", i, b)
+		}
+	}
+	if bodies[0] != bodies[1] {
+		t.Fatalf("payloads differ:\n%s\n%s", bodies[0], bodies[1])
+	}
+}
