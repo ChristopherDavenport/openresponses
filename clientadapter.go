@@ -70,6 +70,8 @@ type ClientAdapter struct {
 	accepted []string
 	// issuer is what WithIssuer named, "" without it.
 	issuer string
+	// lateOutputs is whether WithLateOutputs was given.
+	lateOutputs bool
 }
 
 var _ Adapter = (*ClientAdapter)(nil)
@@ -98,6 +100,172 @@ func WithIssuer(issuer string) AdapterOption {
 		a.issuer = issuer
 		a.configured = a.configured || issuer != ""
 	}
+}
+
+// WithLateOutputs says the upstream takes a late output and the
+// presentation members itself (docs/extensions.md section 9): it applies
+// [Present] to what it receives and reports what it sent in place of
+// items. The adapter then does not call [Present]. It forwards a
+// request's offers and presentations, with their positions moved to
+// where the input items they name stand after the adapter's own
+// leaving out of records, and returns the presentations the upstream's
+// response carries, on the response and on every event that carries
+// one, with their positions moved back to the caller's input. A
+// presentation that names a position outside the input it forwarded is
+// dropped. With a previous_response_id the upstream's positions number
+// input the adapter has not seen, so they are returned as they are.
+//
+// Without this option the adapter calls [Present] itself with the
+// issuer [WithIssuer] names, "openresponses" when none, on the input it
+// is given, before it forwards the request, and reports the
+// presentations it made on the response and on the response of every
+// lifecycle event; any the upstream reported are replaced, since their
+// positions are in the input the adapter forwarded. History the
+// upstream resolves from a previous_response_id is the upstream's to
+// present; the adapter presents the input it was given.
+func WithLateOutputs() AdapterOption {
+	return func(a *ClientAdapter) { a.lateOutputs = true }
+}
+
+// presentIssuer is the issuer the adapter presents under.
+func (a *ClientAdapter) presentIssuer() string {
+	if a.issuer != "" {
+		return a.issuer
+	}
+	return "openresponses"
+}
+
+// forwardRequest prepares req for the upstream: the late outputs and
+// presentation members as [WithLateOutputs] says, the input as prepare
+// does. It returns the request to send and the presentations the
+// adapter made, which it reports.
+func (a *ClientAdapter) forwardRequest(req Request) (Request, forwarded, error) {
+	if err := a.checkMembers(req.Extra, req.Tools); err != nil {
+		return req, forwarded{}, err
+	}
+	var made []Presentation
+	if !a.lateOutputs {
+		var err error
+		req, made, err = Present(req, a.presentIssuer())
+		if err != nil {
+			return req, forwarded{}, err
+		}
+	}
+	input, idx, err := a.prepare(req.Input)
+	if err != nil {
+		return req, forwarded{}, err
+	}
+	if a.lateOutputs {
+		var err error
+		if req, err = remapPresentations(req, idx); err != nil {
+			return req, forwarded{}, err
+		}
+	}
+	f := forwarded{made: made}
+	if a.lateOutputs && req.PreviousResponseID == "" {
+		f.back = idx
+		f.mapBack = true
+	}
+	req.Input = input
+	return req, f, nil
+}
+
+// forwarded is what the adapter keeps of a forwarded request to shape
+// the response: the presentations it made, and, with [WithLateOutputs],
+// the caller's position of each item it forwarded.
+type forwarded struct {
+	made    []Presentation
+	back    []int
+	mapBack bool
+}
+
+// remapPresentations moves the positions of the request's offers and
+// presentations from the original input to the input after the items
+// idx (original positions, ascending) are kept; a position of an item
+// left out is dropped, and an entry left with none is dropped.
+func remapPresentations(req Request, idx []int) (Request, error) {
+	if len(idx) == len(req.Input) {
+		return req, nil
+	}
+	newPos := make(map[int]int, len(idx))
+	for n, o := range idx {
+		newPos[o] = n
+	}
+	for _, member := range []string{MemberOffers, MemberPresentations} {
+		if _, ok := req.Extra[member]; !ok {
+			continue
+		}
+		var ps []Presentation
+		var err error
+		if member == MemberOffers {
+			ps, err = RequestOffers(req)
+		} else {
+			ps, err = RequestPresentations(req)
+		}
+		if err != nil {
+			return req, err
+		}
+		if err := validatePresentations(ps, len(req.Input), member); err != nil {
+			return req, err
+		}
+		var out []Presentation
+		for _, p := range ps {
+			var of []int
+			for _, pos := range p.Of {
+				if n, ok := newPos[pos]; ok {
+					of = append(of, n)
+				}
+			}
+			if len(of) > 0 {
+				p.Of = of
+				out = append(out, p)
+			}
+		}
+		if member == MemberOffers {
+			req = WithOffers(req, out)
+		} else {
+			req = WithPresentations(req, out)
+		}
+	}
+	return req, nil
+}
+
+// reportPresentations sets what the adapter made on resp, replacing any
+// the upstream reported; with [WithLateOutputs] it moves the positions
+// of what the upstream reported back to the caller's input instead.
+func (a *ClientAdapter) reportPresentations(resp *Response, f forwarded) {
+	if resp == nil {
+		return
+	}
+	if !a.lateOutputs {
+		SetResponsePresentations(resp, f.made)
+		return
+	}
+	if !f.mapBack {
+		return
+	}
+	if _, ok := resp.Extra[MemberPresentations]; !ok {
+		return
+	}
+	ps, err := ResponsePresentations(resp)
+	if err != nil {
+		SetResponsePresentations(resp, nil)
+		return
+	}
+	var out []Presentation
+next:
+	for _, p := range ps {
+		of := make([]int, len(p.Of))
+		for i, pos := range p.Of {
+			if pos < 0 || pos >= len(f.back) {
+				continue next
+			}
+			of[i] = f.back[pos]
+		}
+		p.Of = of
+		out = append(out, p)
+	}
+	SetResponsePresentations(resp, out)
 }
 
 // WithAcceptedIssuers names the issuers whose records the upstream takes
@@ -222,6 +390,25 @@ func (a *ClientAdapter) stampEvent(ev StreamEvent) {
 	}
 }
 
+// presentEvent reports the presentations the adapter made on the
+// response a lifecycle event carries.
+func (a *ClientAdapter) presentEvent(ev StreamEvent, f forwarded) {
+	switch e := ev.(type) {
+	case *ResponseCreatedEvent:
+		a.reportPresentations(e.Response, f)
+	case *ResponseQueuedEvent:
+		a.reportPresentations(e.Response, f)
+	case *ResponseInProgressEvent:
+		a.reportPresentations(e.Response, f)
+	case *ResponseCompletedEvent:
+		a.reportPresentations(e.Response, f)
+	case *ResponseFailedEvent:
+		a.reportPresentations(e.Response, f)
+	case *ResponseIncompleteEvent:
+		a.reportPresentations(e.Response, f)
+	}
+}
+
 // checkMembers refuses a request member or tool [foreignMember] reports,
 // as docs/extensions.md section 1.5 refuses a setting meant for another
 // provider. Members in sorted order, so the same request is refused for
@@ -247,14 +434,16 @@ func (a *ClientAdapter) checkMembers(extra map[string]any, tools Tools) error {
 // [leaveOut] reports, an unclaimed reasoning item's signed state, and a
 // message left with no content. It refuses a sidecar: reference first.
 // The items it changes are copies; input is not changed.
-func (a *ClientAdapter) prepare(input Items) (Items, error) {
+// It also returns the positions in input of the items it kept, in order.
+func (a *ClientAdapter) prepare(input Items) (Items, []int, error) {
 	for i, item := range input {
 		if err := sidecarItem(item, fmt.Sprintf("input[%d]", i)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var out Items
-	for _, item := range input {
+	idx := make([]int, 0, len(input))
+	for pos, item := range input {
 		if a.leaveOut(ItemIssuer(item)) {
 			continue
 		}
@@ -286,8 +475,9 @@ func (a *ClientAdapter) prepare(input Items) (Items, error) {
 			}
 		}
 		out = append(out, item)
+		idx = append(idx, pos)
 	}
-	return out, nil
+	return out, idx, nil
 }
 
 // keep returns contents without the parts [leaveOut] reports, and
@@ -376,30 +566,45 @@ func (c *Client) AsAdapter(opts ...AdapterOption) *ClientAdapter {
 
 // Create forwards the request.
 func (a *ClientAdapter) Create(ctx context.Context, req Request) (*Response, error) {
-	if err := a.checkMembers(req.Extra, req.Tools); err != nil {
-		return nil, err
-	}
-	input, err := a.prepare(req.Input)
+	req, f, err := a.forwardRequest(req)
 	if err != nil {
 		return nil, err
 	}
-	req.Input = input
 	resp, err := a.Client.Create(ctx, req)
 	if resp != nil && a.issuer != "" {
 		a.stampItems(resp.Output)
 	}
+	a.reportPresentations(resp, f)
 	return resp, err
 }
 
-// Compact forwards the request.
+// Compact forwards the request. Without [WithLateOutputs] it first runs
+// [Present] on the items it was given, so a late output is sent
+// compacted as its frame, and discards the presentations it made, since
+// a [CompactResponse] has no place for them. With the option the
+// upstream does that: the members are forwarded, their positions moved
+// past the records the adapter leaves out.
 func (a *ClientAdapter) Compact(ctx context.Context, req CompactRequest) (*CompactResponse, error) {
 	if err := a.checkMembers(req.Extra, nil); err != nil {
 		return nil, err
 	}
-	input, err := a.prepare(req.Input)
+	as := Request{Input: req.Input, Extra: req.Extra}
+	if !a.lateOutputs {
+		var err error
+		if as, _, err = Present(as, a.presentIssuer()); err != nil {
+			return nil, err
+		}
+	}
+	input, idx, err := a.prepare(as.Input)
 	if err != nil {
 		return nil, err
 	}
+	if a.lateOutputs {
+		if as, err = remapPresentations(as, idx); err != nil {
+			return nil, err
+		}
+	}
+	req.Extra = as.Extra
 	req.Input = input
 	resp, err := a.Client.Compact(ctx, req)
 	if resp != nil && a.issuer != "" {
@@ -413,14 +618,10 @@ func (a *ClientAdapter) Compact(ctx context.Context, req CompactRequest) (*Compa
 // from a peer gets (see [Error.Headers]): its payload keeps only the
 // headers that describe a failure, and no other spelling of headers.
 func (a *ClientAdapter) CreateStream(ctx context.Context, req Request, sink EventSink) error {
-	if err := a.checkMembers(req.Extra, req.Tools); err != nil {
-		return err
-	}
-	input, err := a.prepare(req.Input)
+	req, f, err := a.forwardRequest(req)
 	if err != nil {
 		return err
 	}
-	req.Input = input
 	stream, err := a.Client.CreateStream(ctx, req)
 	if err != nil {
 		return err
@@ -438,6 +639,7 @@ func (a *ClientAdapter) CreateStream(ctx context.Context, req Request, sink Even
 			ev = &cp
 		}
 		a.stampEvent(ev)
+		a.presentEvent(ev, f)
 		if err := sink.Send(ev); err != nil {
 			return err
 		}

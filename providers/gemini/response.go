@@ -29,6 +29,10 @@ import (
 // continuations: the request is sent again with the continuation token
 // and the next request's output goes on in the same response.
 func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	req, made, err := openresponses.Present(req, issuer)
+	if err != nil {
+		return err
+	}
 	contents, cfg, err := encodeRequest(req, a.thinking)
 	if err != nil {
 		return err
@@ -37,10 +41,12 @@ func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, s
 		forwardExtra(cfg, forwardable(req.Extra))
 	}
 	d := &decoder{}
+	resp := openresponses.NewResponse(req)
+	openresponses.SetResponsePresentations(resp, made)
 	d.em = openresponses.NewEmitter(openresponses.EventSinkFunc(func(ev openresponses.StreamEvent) error {
 		d.annotate(ev)
 		return sink.Send(ev)
-	}), openresponses.NewResponse(req))
+	}), resp)
 	for hop := 0; ; hop++ {
 		if err := d.hop(a.client.Models.GenerateContentStream(ctx, req.Model, contents, cfg)); err != nil {
 			return err

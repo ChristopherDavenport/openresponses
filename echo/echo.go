@@ -21,6 +21,10 @@ type Adapter struct {
 	Phase openresponses.Phase
 }
 
+// issuer is the issuer this adapter presents under (docs/extensions.md
+// section 9).
+const issuer = "echo"
+
 var _ openresponses.Adapter = (*Adapter)(nil)
 
 // Create returns the response that CreateStream would stream.
@@ -30,11 +34,17 @@ func (a *Adapter) Create(ctx context.Context, req openresponses.Request) (*openr
 
 // CreateStream streams the canned response to sink.
 func (a *Adapter) CreateStream(_ context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	req, made, err := openresponses.Present(req, issuer)
+	if err != nil {
+		return err
+	}
 	input, err := expandCompactions(req.Input)
 	if err != nil {
 		return err
 	}
-	em := openresponses.NewEmitter(sink, openresponses.NewResponse(req))
+	resp := openresponses.NewResponse(req)
+	openresponses.SetResponsePresentations(resp, made)
+	em := openresponses.NewEmitter(sink, resp)
 
 	var item openresponses.Item
 	if tool, ok := pendingTool(req, input); ok {

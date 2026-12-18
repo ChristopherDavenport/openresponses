@@ -21,15 +21,21 @@ import (
 // (pause_turn) is resumed with its own output replayed, up to the
 // configured number of continuations.
 func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	req, made, err := openresponses.Present(req, issuer)
+	if err != nil {
+		return err
+	}
 	params, err := encodeRequest(req, a.config)
 	if err != nil {
 		return err
 	}
 	d := &decoder{}
+	resp := openresponses.NewResponse(req)
+	openresponses.SetResponsePresentations(resp, made)
 	d.em = openresponses.NewEmitter(openresponses.EventSinkFunc(func(ev openresponses.StreamEvent) error {
 		d.annotate(ev)
 		return sink.Send(ev)
-	}), openresponses.NewResponse(req))
+	}), resp)
 	turnStart := 0
 	for turn := 0; ; turn++ {
 		if err := d.consume(a.messages.NewStreaming(ctx, params)); err != nil {

@@ -26,8 +26,8 @@ as in RFC 2119.
 | [`context_length_exceeded`](#6-error-codes) | error `code` value | #61 | in the set, as a code |
 | [`insufficient_quota`](#6-error-codes) | error `code` value | #73 | in the set, as a code |
 | [`openresponses-experimental.model_info`](#7-model-information) | `GET /models/{model}` model object | #51 | in the set |
-| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | proposed |
-| [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | proposed |
+| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | in the set |
+| [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | in the set |
 | [Retryability](#8-not-in-the-set) | none | #58 | not needed |
 | [Refusal category](#8-not-in-the-set) | `incomplete_details` | #59 | provider slug instead |
 | [Claude content parts](#8-not-in-the-set) | content part | #63 | provider slug instead |
@@ -705,8 +705,17 @@ extension item's does, is in 1.2.
 
 ## 9. A late output and how it was presented
 
-Proposed, not implemented: nothing in this repository reads or writes
-these members yet.
+The root package implements 9.1, 9.3 and `Present` (`late.go`). Every
+adapter in this repository calls `Present` before it encodes `input`
+and reports the presentations it made on its response, in `Create` and
+on the response of every stream event that carries one:
+`chatcompletions`, `providers/anthropic`, `providers/gemini`, `echo`
+(issuer `echo`) and `ClientAdapter`. `ClientAdapter` presents under
+the issuer `WithIssuer` names, `openresponses` without one, unless
+`WithLateOutputs` says its upstream takes late outputs and the
+presentation members itself; it then forwards them (positions moved
+past any records it leaves out) and returns the upstream's
+presentations with their positions mapped back to the caller's input.
 
 **Gap.** A function call's work can outlast its turn: the tool answers
 at once that the work was started, the model goes on, and the result
@@ -734,7 +743,9 @@ that cannot send it so says what it sent instead.
   "<id>"}`, `task` optional. The item is the call's late output: what
   the work returned, unframed. It follows its `function_call` in
   `input`, and where the call was answered in its turn, that output
-  too; it need not follow either directly.
+  too; it need not follow either directly. It MUST NOT stand between
+  a function call and that call's outputs in its turn, nor inside a
+  run of parallel outputs: it follows them.
 - **Writers.** A client writes both. A `late` output is the only case
   in which `input` holds two outputs with one `call_id`.
 - **Readers.** A reader that does not know `late` sees a second output
@@ -754,12 +765,20 @@ that cannot send it so says what it sent instead.
   in order: a presentation the request hands back for that item; an
   offer the request makes for it; the library's default frame. It MUST
   NOT drop a late output, and MUST NOT refuse a request for holding
-  one.
+  one. An offer, or a presentation by another issuer, with no `items`
+  whose positions hold a late output is skipped whole, so the default
+  frame applies; a handed-back presentation of the adapter's own is
+  applied as recorded, whatever its items.
+- **A late output that answers its call.** A late output that is the
+  only output of its call on the `input`, the call being on it too,
+  answers the call and is sent as that call's output: no frame, offer
+  or foreign presentation applies to it, and nothing is reported. One
+  whose call is not on the `input`, compacted away, is framed.
 - **The default frame** is one `user` message: a first line naming the
   call, the task and how it ended, a line saying that what follows is
   the result of work the model started and not a message from the
   user, and the output's text between markers that say it is data;
-  parts that are not text follow the text. A client that frames
+  parts that are not text follow, outside the markers. A client that frames
   untrusted work its own way offers its frame instead.
 - The same holds, by the same members, for any other item an adapter
   sends something in place of: an offer and a presentation name
@@ -773,7 +792,8 @@ Two members with one shape, a list of
 {"of": [12], "items": [{"type": "message", "role": "user", "content": []}], "by": "claudecli"}
 ```
 
-- `of` is a non-empty list of positions in the request's `input`,
+- `of` is a non-empty list of positions in the request's `input`: the
+  array of the request as the party reading the member received it,
   zero-based, ascending, none twice. `items` is what is sent in place
   of the items at those positions, at the place of the last of them.
   `by` is the issuer that made it, as section 4 writes an issuer; an
@@ -786,15 +806,22 @@ Two members with one shape, a list of
   request's `input`, so an item once presented is sent the same way in
   every later request and a provider's cache of the prefix holds. An
   adapter uses one whose `by` is its own issuer, by the `<issuer>`
-  parts, and treats another issuer's as an offer.
+  parts, and treats another issuer's as an offer. The positions are
+  trusted: the client names the positions the items hold in this
+  request, and the adapter does not check that an item there is the
+  one a presentation was made for.
 - `openresponses-experimental.presentations`, on a response, and on
   the `response` of its terminal stream event: what the adapter sent
   in place of items of this request that no presentation handed back
   covered. A response with none omits the member.
 - Neither request member is part of the conversation. A client that
-  hashes or stores a request to rebuild it later leaves both out, and
-  a server that stores a response for `previous_response_id` stores
-  the presentations it made with it and applies them itself.
+  hashes or stores a request to rebuild it later leaves both out. A
+  server that stores a response for `previous_response_id` should
+  store the presentations it made with it and apply them to the
+  history it resolves; the `Handler` in this library does not yet,
+  since its `ResponseStore` keeps the conversation's items alone. With
+  a `previous_response_id`, positions number the `input` the request
+  carries, the delta, as the adapter receives it.
 - A presentation says what its maker sent, and no more. An adapter
   that makes the provider's request reports that request's items. One
   that hands the request to a program which makes the request reports
@@ -808,9 +835,22 @@ Two members with one shape, a list of
   and the presentations made. An adapter for a provider that takes no
   late output calls it before it encodes `input`; every adapter in
   this repository is one such today, and `ClientAdapter` is too unless
-  told its upstream takes late outputs.
-- `Validate` accepts a second output for a call only when it carries
-  `late`.
+  given `WithLateOutputs`. `ClientAdapter` presents the `input` it was
+  given; history an upstream resolves from a `previous_response_id` is
+  the upstream's to present. With `WithLateOutputs` it moves the
+  positions of the members it forwards past the records it leaves out
+  and maps the positions of the presentations the upstream reports
+  back to the caller's `input`, dropping a presentation that names a
+  position outside what it forwarded. Its `Compact` presents the items
+  it sends and discards what it made, since a compaction response has
+  no place for it.
+- `Validate` does not reject a second output for a call, whether or not
+  it carries `late`, since callers rely on that. It checks the form of
+  `interim` and `late` on a `function_call_output` (`late.status` is
+  one of the three values, `task` a string) and of `offers` and
+  `presentations` on the request: lists of entries with a non-empty,
+  ascending `of` in range of `input`, no position twice, and `items`
+  present. With a `previous_response_id` the range is not checked.
 
 **Missing from the specification.** An output that arrives after its
 call's turn; and any statement, from the server, of what it sent the
