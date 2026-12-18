@@ -16,7 +16,13 @@ versions may break the API.
   `WithPresentations`, `ResponsePresentations`,
   `SetResponsePresentations`, `DefaultLateFrame` and `Present` (with
   `PresentKeep`). `Request.Validate` checks the form of the members.
-  No adapter calls `Present` yet.
+  `chatcompletions`, `echo` and `ClientAdapter` call `Present` and
+  report the presentations they made on the response, in `Create` and
+  on a stream's events. `ClientAdapter` presents under its issuer
+  (`openresponses` when none), and the new option `WithLateOutputs`
+  says the upstream does it, so the adapter forwards the members and
+  returns the upstream's presentations. The anthropic and gemini
+  adapters do the same (their own changelogs).
 
 ## v0.0.25 - 2026-12-17
 

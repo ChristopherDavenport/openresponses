@@ -323,6 +323,7 @@ alone; `github.com/coder/websocket` is reachable only through the
 | `request.go`, `response.go` | `Request`, `CompactRequest`, `Response`, `CompactResponse`, `Validate` |
 | `errors.go` | `Error`, `ErrorPayload`, error types and codes |
 | `extensions.go` | the shared extensions of `docs/extensions.md`: member names, accessors, `Info` |
+| `late.go` | late outputs and presentations (`docs/extensions.md` section 9): `MarkLate`, `ItemLate`, `DefaultLateFrame`, `Present`, which every adapter calls before it encodes `input` |
 | `events.go` | the 24 streaming events, `ErrorEvent`, `UnknownEvent`, `DecodeEvent` |
 | `sse.go`, `stream.go` | SSE framing, `EventStream`, `Accumulator` |
 | `emitter.go` | `Emitter` and the item writers for streaming adapters |

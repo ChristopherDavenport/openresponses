@@ -26,8 +26,8 @@ as in RFC 2119.
 | [`context_length_exceeded`](#6-error-codes) | error `code` value | #61 | in the set, as a code |
 | [`insufficient_quota`](#6-error-codes) | error `code` value | #73 | in the set, as a code |
 | [`openresponses-experimental.model_info`](#7-model-information) | `GET /models/{model}` model object | #51 | in the set |
-| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | proposed |
-| [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | proposed |
+| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | in the set |
+| [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | in the set |
 | [Retryability](#8-not-in-the-set) | none | #58 | not needed |
 | [Refusal category](#8-not-in-the-set) | `incomplete_details` | #59 | provider slug instead |
 | [Claude content parts](#8-not-in-the-set) | content part | #63 | provider slug instead |
@@ -705,9 +705,17 @@ extension item's does, is in 1.2.
 
 ## 9. A late output and how it was presented
 
-The root package implements 9.1, 9.3 and `Present` (`late.go`). The
-adapters do not call `Present` yet; they follow, and the two entries in
-the table of members stay `proposed` until they do.
+The root package implements 9.1, 9.3 and `Present` (`late.go`). Every
+adapter in this repository calls `Present` before it encodes `input`
+and reports the presentations it made on its response, in `Create` and
+on the response of every stream event that carries one:
+`chatcompletions`, `providers/anthropic`, `providers/gemini`, `echo`
+(issuer `echo`) and `ClientAdapter`. `ClientAdapter` presents under
+the issuer `WithIssuer` names, `openresponses` without one, unless
+`WithLateOutputs` says its upstream takes late outputs and the
+presentation members itself; it then forwards them (positions moved
+past any records it leaves out) and returns the upstream's
+presentations as they are.
 
 **Gap.** A function call's work can outlast its turn: the tool answers
 at once that the work was started, the model goes on, and the result
