@@ -25,6 +25,10 @@ const maxErrorBody = 1 << 20
 // and the choice's finish_reason ends the response once the stream is
 // drained, since usage arrives after it.
 func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, sink openresponses.EventSink) error {
+	req, made, err := openresponses.Present(req, issuer)
+	if err != nil {
+		return err
+	}
 	b, err := a.encodeRequest(req)
 	if err != nil {
 		return err
@@ -35,7 +39,9 @@ func (a *Adapter) CreateStream(ctx context.Context, req openresponses.Request, s
 	}
 	defer res.Body.Close()
 
-	d := &decoder{em: openresponses.NewEmitter(sink, openresponses.NewResponse(req))}
+	resp := openresponses.NewResponse(req)
+	openresponses.SetResponsePresentations(resp, made)
+	d := &decoder{em: openresponses.NewEmitter(sink, resp)}
 	scanner := sse.NewScanner(res.Body)
 	for {
 		frame, ok := scanner.Next()
