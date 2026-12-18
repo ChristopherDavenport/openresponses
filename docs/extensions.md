@@ -26,6 +26,8 @@ as in RFC 2119.
 | [`context_length_exceeded`](#6-error-codes) | error `code` value | #61 | in the set, as a code |
 | [`insufficient_quota`](#6-error-codes) | error `code` value | #73 | in the set, as a code |
 | [`openresponses-experimental.model_info`](#7-model-information) | `GET /models/{model}` model object | #51 | in the set |
+| [`openresponses-experimental.interim`, `openresponses-experimental.late`](#9-a-late-output-and-how-it-was-presented) | `function_call_output` item | agentsession#320 | proposed |
+| [`openresponses-experimental.offers`, `openresponses-experimental.presentations`](#9-a-late-output-and-how-it-was-presented) | request, response | agentsession#320 | proposed |
 | [Retryability](#8-not-in-the-set) | none | #58 | not needed |
 | [Refusal category](#8-not-in-the-set) | `incomplete_details` | #59 | provider slug instead |
 | [Claude content parts](#8-not-in-the-set) | content part | #63 | provider slug instead |
@@ -700,3 +702,116 @@ the specification, such as `tool_reference`, is a content part
 the Claude adapter's README. The general rule that it applies, an
 extension content part's `type` carries the definer's slug as an
 extension item's does, is in 1.2.
+
+## 9. A late output and how it was presented
+
+Proposed, not implemented: nothing in this repository reads or writes
+these members yet.
+
+**Gap.** A function call's work can outlast its turn: the tool answers
+at once that the work was started, the model goes on, and the result
+arrives turns later. It is the call's output, and the specification
+has no way to say so: an output is written once, and most providers
+take one output for a call, directly after the turn that made it. So
+every client frames the late result as a user message, each in its own
+words, and a transcript then says a user spoke where a call returned.
+A provider that does let a call stay open across turns and takes its
+output later cannot be given it, because the transcript no longer holds
+it. And where an adapter does send something in an item's place,
+nothing tells the client what, so its record of what the model was
+sent is only what it handed over.
+
+**Rule.** The transcript holds the output as an output, and the adapter
+that cannot send it so says what it sent instead.
+
+### 9.1 The members on an output
+
+- `openresponses-experimental.interim`, on a `function_call_output`: an
+  object, `{"task": "<id>"}`, `task` optional. The output was written
+  in the call's turn and the call's work goes on.
+- `openresponses-experimental.late`, on a `function_call_output`: an
+  object, `{"status": "completed" | "failed" | "cancelled", "task":
+  "<id>"}`, `task` optional. The item is the call's late output: what
+  the work returned, unframed. It follows its `function_call` in
+  `input`, and where the call was answered in its turn, that output
+  too; it need not follow either directly.
+- **Writers.** A client writes both. A `late` output is the only case
+  in which `input` holds two outputs with one `call_id`.
+- **Readers.** A reader that does not know `late` sees a second output
+  for a call; a server that maps onto a provider MUST NOT send it so
+  unless the provider takes it, as below.
+
+### 9.2 What an adapter does with a late output
+
+- **A provider that takes it.** Where the provider lets a call stay
+  open across turns and takes its output later, the adapter sends the
+  late output as the call's output, and an `interim` output of the same
+  call as that provider wants it, or not at all. It reports no
+  presentation for an item it sent as it is.
+- **A provider that does not.** The adapter sends, in the late
+  output's place in `input`, items the provider takes, a `user`
+  message as a rule, and reports them (9.3). It takes the items from,
+  in order: a presentation the request hands back for that item; an
+  offer the request makes for it; the library's default frame. It MUST
+  NOT drop a late output, and MUST NOT refuse a request for holding
+  one.
+- **The default frame** is one `user` message: a first line naming the
+  call, the task and how it ended, a line saying that what follows is
+  the result of work the model started and not a message from the
+  user, and the output's text between markers that say it is data;
+  parts that are not text follow the text. A client that frames
+  untrusted work its own way offers its frame instead.
+- The same holds, by the same members, for any other item an adapter
+  sends something in place of: an offer and a presentation name
+  positions in `input`, whatever sits there.
+
+### 9.3 Offers and presentations
+
+Two members with one shape, a list of
+
+```json
+{"of": [12], "items": [{"type": "message", "role": "user", "content": []}], "by": "claudecli"}
+```
+
+- `of` is a non-empty list of positions in the request's `input`,
+  zero-based, ascending, none twice. `items` is what is sent in place
+  of the items at those positions, at the place of the last of them.
+  `by` is the issuer that made it, as section 4 writes an issuer; an
+  offer carries none.
+- `openresponses-experimental.offers`, on a request: what the client
+  proposes be sent in place of items, for an adapter that cannot send
+  them as they are. An adapter that can ignores the offer.
+- `openresponses-experimental.presentations`, on a request: what
+  earlier responses reported, handed back with positions for this
+  request's `input`, so an item once presented is sent the same way in
+  every later request and a provider's cache of the prefix holds. An
+  adapter uses one whose `by` is its own issuer, by the `<issuer>`
+  parts, and treats another issuer's as an offer.
+- `openresponses-experimental.presentations`, on a response, and on
+  the `response` of its terminal stream event: what the adapter sent
+  in place of items of this request that no presentation handed back
+  covered. A response with none omits the member.
+- Neither request member is part of the conversation. A client that
+  hashes or stores a request to rebuild it later leaves both out, and
+  a server that stores a response for `previous_response_id` stores
+  the presentations it made with it and applies them itself.
+- A presentation says what its maker sent, and no more. An adapter
+  that makes the provider's request reports that request's items. One
+  that hands the request to a program which makes the request reports
+  what it handed over.
+
+### 9.4 In this library
+
+- The root package holds the members, `Presentation`, the accessors on
+  an item, a request and a response, the default frame, and `Present`,
+  which takes a request and an issuer and returns the `input` to send
+  and the presentations made. An adapter for a provider that takes no
+  late output calls it before it encodes `input`; every adapter in
+  this repository is one such today, and `ClientAdapter` is too unless
+  told its upstream takes late outputs.
+- `Validate` accepts a second output for a call only when it carries
+  `late`.
+
+**Missing from the specification.** An output that arrives after its
+call's turn; and any statement, from the server, of what it sent the
+model where that is not the `input` it was given.
