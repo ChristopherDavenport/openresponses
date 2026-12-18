@@ -151,3 +151,30 @@ func TestPresentSoleLateOutputStays(t *testing.T) {
 		t.Fatalf("presentations on the response: %v", resp.Extra)
 	}
 }
+
+func isErrorRequest(marked bool) openresponses.Request {
+	call := &openresponses.FunctionCall{CallID: "c1", Name: "work", Arguments: "{}"}
+	out := &openresponses.FunctionCallOutput{CallID: "c1", Output: openresponses.FunctionCallOutputData{Text: "boom"}}
+	if marked {
+		out = openresponses.MarkError(out)
+	}
+	req := hello()
+	req.Input = openresponses.Items{openresponses.UserText("go"), call, out}
+	return req
+}
+
+func TestIsErrorOutput(t *testing.T) {
+	var bodies []string
+	a := newAdapter(t, capture(&bodies, cannedReply()))
+	for _, marked := range []bool{true, false} {
+		if _, err := a.Create(context.Background(), isErrorRequest(marked)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(bodies[0], `"is_error":true`) || strings.Contains(bodies[0], "openresponses-experimental") || !strings.Contains(bodies[0], "boom") {
+		t.Fatalf("marked body = %s", bodies[0])
+	}
+	if strings.Contains(bodies[1], "is_error") {
+		t.Fatalf("unmarked body = %s", bodies[1])
+	}
+}

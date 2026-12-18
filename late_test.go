@@ -604,3 +604,84 @@ func TestDefaultLateFramePartsOutsideMarkers(t *testing.T) {
 		t.Fatalf("content = %#v", m.Content)
 	}
 }
+
+func TestIsErrorMarker(t *testing.T) {
+	base := plainOut("c1", "x")
+	marked := MarkError(base)
+	if ItemIsError(base) {
+		t.Fatal("MarkError changed its argument")
+	}
+	if !ItemIsError(marked) {
+		t.Fatal("marked output reads as not an error")
+	}
+	// Composes with the other members, in either order.
+	a := MarkLate(MarkError(MarkInterim(base, "t")), LateCompleted, "t")
+	b := MarkError(MarkLate(MarkInterim(base, "t"), LateCompleted, "t"))
+	for _, it := range []*FunctionCallOutput{a, b} {
+		if !ItemIsError(it) {
+			t.Fatal("is_error lost")
+		}
+		if l, ok := ItemLate(it); !ok || l.Status != LateCompleted {
+			t.Fatalf("late = %#v, %v", l, ok)
+		}
+		if _, ok := ItemInterim(it); !ok {
+			t.Fatal("interim lost")
+		}
+	}
+	// Absent, false, malformed and other items read as not an error.
+	for _, v := range []any{false, "true", 1, nil} {
+		if ItemIsError(&FunctionCallOutput{CallID: "c", Extra: map[string]any{MemberIsError: v}}) {
+			t.Fatalf("%#v read as an error", v)
+		}
+	}
+	if ItemIsError(userMsg("x")) || ItemIsError(nil) {
+		t.Fatal("non-output reads as an error")
+	}
+	// A JSON round trip keeps it.
+	data, err := json.Marshal(Items{marked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Items
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back) != 1 || !ItemIsError(back[0]) {
+		t.Fatalf("round trip = %s", data)
+	}
+}
+
+func TestIsErrorValidation(t *testing.T) {
+	for _, v := range []any{"true", 1, map[string]any{}, nil} {
+		req := Request{Model: "m", Input: Items{
+			&FunctionCall{CallID: "c", Name: "n"},
+			&FunctionCallOutput{CallID: "c", Extra: map[string]any{MemberIsError: v}},
+		}}
+		err := req.Validate()
+		if err == nil || !strings.Contains(err.Error(), MemberIsError) {
+			t.Fatalf("%#v: err = %v", v, err)
+		}
+		if e, ok := err.(*Error); !ok || e.Param != "input[1]."+MemberIsError {
+			t.Fatalf("param = %#v", err)
+		}
+	}
+	ok := Request{Model: "m", Input: Items{
+		&FunctionCall{CallID: "c", Name: "n"},
+		MarkError(plainOut("c", "x")),
+	}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultLateFrameWithError(t *testing.T) {
+	out := MarkError(lateOut("c1", "boom", LateCompleted, "t9"))
+	want := "[The late result of your call c1, task t9: completed, with an error.]\n" + frameLine2 + "\n<<<late-result\nboom\nlate-result>>>"
+	if got := msgText(t, DefaultLateFrame(out)[0]); got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+	plain := "[The late result of your call c1, task t9: completed.]\n" + frameLine2 + "\n<<<late-result\nboom\nlate-result>>>"
+	if got := msgText(t, DefaultLateFrame(lateOut("c1", "boom", LateCompleted, "t9"))[0]); got != plain {
+		t.Fatalf("got %q", got)
+	}
+}

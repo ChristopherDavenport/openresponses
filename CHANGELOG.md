@@ -5,6 +5,17 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- New member `openresponses-experimental.is_error` on any
+  function_call_output (docs/extensions.md section 9.1): the output is
+  an error result, MCP's `isError`; not a late status. New root API
+  `MemberIsError`, `ItemIsError` and `MarkError`; `Request.Validate`
+  refuses a non-boolean value. The default late frame's header reads
+  "completed, with an error" for a marked output and is unchanged for
+  any other. The anthropic adapter sets `is_error` on the
+  `tool_result`; the other adapters leave the member off the wire.
+
 ## v0.0.26 - 2026-12-17
 
 - Late outputs and presentations (docs/extensions.md section 9). New
