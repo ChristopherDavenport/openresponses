@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A late output (`openresponses-experimental.late`, docs/extensions.md
+  section 9) is no longer sent as a second result for its call: the
+  adapter runs `openresponses.Present` with issuer `gemini` before it
+  encodes `input`, sends the offer, handed-back presentation or default
+  frame in its place, and reports what it sent as
+  `openresponses-experimental.presentations` on the response.
+
 ## v0.0.24 - 2026-12-12
 
 ### Behaviour change
