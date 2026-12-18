@@ -112,3 +112,37 @@ func TestEchoCompactRejectsPreviousResponseID(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestEchoPresentsLateOutput(t *testing.T) {
+	a := &Adapter{}
+	call := &openresponses.FunctionCall{CallID: "c1", Name: "work", Arguments: "{}"}
+	late := openresponses.MarkLate(openresponses.NewFunctionCallOutput("c1", "done"), openresponses.LateCompleted, "t1")
+	req := openresponses.Request{Model: "m", Input: openresponses.Items{openresponses.UserText("go"), call,
+		openresponses.MarkInterim(openresponses.NewFunctionCallOutput("c1", "started"), "t1"), late}}
+	resp, err := a.Create(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := openresponses.ResponsePresentations(resp)
+	if err != nil || len(ps) != 1 || ps[0].By != "echo" || ps[0].Of[0] != 3 {
+		t.Fatalf("presentations = %#v, %v", ps, err)
+	}
+	// The frame is the last user message, so it is what echo repeats.
+	if got := resp.OutputText(); got == "go" {
+		t.Fatalf("text = %q: the late output was not presented", got)
+	}
+	sink, err := streamtest.Run(context.Background(), a, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps, _ := openresponses.ResponsePresentations(sink.Response()); len(ps) != 1 {
+		t.Fatalf("stream presentations = %#v", ps)
+	}
+	plain, err := a.Create(context.Background(), openresponses.Request{Model: "m", Input: openresponses.Items{openresponses.UserText("hi")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := plain.Extra[openresponses.MemberPresentations]; ok {
+		t.Fatal("presentations on a plain response")
+	}
+}

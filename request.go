@@ -97,6 +97,16 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	// With a previous_response_id the positions of offers and
+	// presentations are in the resolved history, so only their form is
+	// checked here.
+	n := len(r.Input)
+	if r.PreviousResponseID != "" {
+		n = -1
+	}
+	if err := validatePresentationMembers(r.Extra, n); err != nil {
+		return err
+	}
 	for i, tool := range r.Tools {
 		if ft, ok := tool.(*FunctionTool); ok && ft.Name == "" {
 			return InvalidRequest(CodeMissingRequiredParameter, "function tool name is required", fmt.Sprintf("tools[%d].name", i))
@@ -133,6 +143,9 @@ func validateItems(items []Item) error {
 		case *FunctionCallOutput:
 			if v.CallID == "" {
 				return InvalidRequest(CodeMissingRequiredParameter, "function_call_output requires call_id", param+".call_id")
+			}
+			if err := validateLateMembers(v, param); err != nil {
+				return err
 			}
 		case *Compaction:
 			if v.EncryptedContent == "" {

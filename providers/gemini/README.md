@@ -109,6 +109,20 @@ joining a user turn already open or opening one after a model turn.
 Moving it into the system instruction would change what it applies to.
 Only text is accepted in a system or developer message.
 
+## Late outputs
+
+A function call's late output (`openresponses-experimental.late`,
+docs/extensions.md section 9) is never sent as a second result for its
+call. Before it encodes `input` the adapter calls `openresponses.Present`
+with the issuer `gemini`: the late output is replaced by the client's offer,
+by a presentation of this adapter handed back, or by the default frame,
+a user message. What it sent in place comes back as
+`openresponses-experimental.presentations` on the response (and on a
+stream's response events), with `of` in positions of the request's
+`input`. Hand it back on later requests so the same item is sent the
+same way. The request members `offers` and `presentations` are not sent to the
+provider.
+
 ## What the request mapping rejects and ignores
 
 A request field Gemini has no equivalent for comes back as an
