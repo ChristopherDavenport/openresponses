@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.26 - 2026-12-17
 
 - A late output (`openresponses-experimental.late`, docs/extensions.md
   section 9) is no longer sent as a second result for its call: the

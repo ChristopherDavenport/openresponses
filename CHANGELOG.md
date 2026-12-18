@@ -5,7 +5,7 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
-## Unreleased
+## v0.0.26 - 2026-12-17
 
 - Late outputs and presentations (docs/extensions.md section 9). New
   root members `openresponses-experimental.interim` and `.late` on a
