@@ -21,7 +21,13 @@ versions may break the API.
   on a stream's events. `ClientAdapter` presents under its issuer
   (`openresponses` when none), and the new option `WithLateOutputs`
   says the upstream does it, so the adapter forwards the members and
-  returns the upstream's presentations. The anthropic and gemini
+  returns the upstream's presentations with their positions mapped back
+  to the caller's input. `ClientAdapter.Compact` presents the items it
+  sends. A late output that is the only output of its call on the
+  input stays that call's output; an offer or foreign presentation
+  with no items over a late output is skipped so the default frame
+  applies; the default frame's header replaces control characters and
+  breaks the markers. The anthropic and gemini
   adapters do the same (their own changelogs).
 
 ## v0.0.25 - 2026-12-17
