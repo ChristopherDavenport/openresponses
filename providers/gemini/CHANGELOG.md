@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.28 - 2026-12-28
 
 - Behaviour change, dependencies: google.golang.org/genai is v1.85.0 (was
   v1.77.0). From v1.78 the SDK's default API version for the Gemini API is

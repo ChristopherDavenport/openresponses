@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.0.28 - 2026-12-28
 
 - **Breaking.** The module requires Go 1.26 (was 1.25), as the root module
   does now.

@@ -5,7 +5,7 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
-## Unreleased
+## v0.0.28 - 2026-12-28
 
 - **Breaking.** The module requires Go 1.26 (was 1.25), as
   `github.com/coder/websocket` does from v1.8.17. A module that requires
