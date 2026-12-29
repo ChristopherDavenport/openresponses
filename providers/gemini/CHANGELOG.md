@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Behaviour change, dependencies: google.golang.org/genai is v1.85.0 (was
+  v1.77.0). From v1.78 the SDK's default API version for the Gemini API is
+  `v1`, where it was `v1beta`. The adapter uses the client it is given, so
+  a client built without a version now asks `v1`, which has no `-latest`
+  aliases, lacks some preview models and serves none of the features that
+  are in `v1beta` alone. To keep what you had, build the client with
+  `HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"}`, as the README
+  now does, or set `GOOGLE_GENAI_API_VERSION=v1beta`. Vertex AI's default
+  has not changed.
+- A response the Gemini API fails with a message of its own
+  (`finishMessage`, as with `MALFORMED_FUNCTION_CALL`) now fails with that
+  message, as on Vertex AI, where it had the generic "Gemini stopped
+  generating: MALFORMED_FUNCTION_CALL": the SDK dropped the field for the
+  Gemini API before v1.81. The error's type and code are unchanged.
+
 ## v0.0.26 - 2026-12-17
 
 - A late output (`openresponses-experimental.late`, docs/extensions.md

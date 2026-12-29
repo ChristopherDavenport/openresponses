@@ -5,13 +5,17 @@
 // endpoints or credentials: the Gemini API and Vertex AI differ only in
 // how the client is built.
 //
-//	genai.NewClient(ctx, &genai.ClientConfig{APIKey: key})
+//	genai.NewClient(ctx, &genai.ClientConfig{APIKey: key, HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"}})
 //	genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: p, Location: l})
 //
 // The second form uses Application Default Credentials. The SDK reads
 // GOOGLE_API_KEY or GEMINI_API_KEY, GOOGLE_CLOUD_PROJECT,
 // GOOGLE_CLOUD_LOCATION and GOOGLE_GENAI_USE_VERTEXAI when the
 // corresponding fields are empty.
+//
+// The first form names the API version because the SDK's own default for
+// the Gemini API is v1 since genai v1.78, which lacks the -latest
+// aliases, some preview models and what only v1beta serves.
 //
 // Requests map onto one GenerateContent call and its stream maps back
 // onto Open Responses items; fields Gemini has no equivalent for are
