@@ -318,12 +318,12 @@ must replay as different blocks.
 
 ## Gemini
 
-Dependency: `google.golang.org/genai` (v1.72.0 at the time of writing).
+Dependency: `google.golang.org/genai` (v1.85.0 at the time of writing).
 The adapter takes a `*genai.Client`:
 
 ```go
-genai.NewClient(ctx, &genai.ClientConfig{APIKey: key})                                              // Gemini API
-genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: p, Location: l}) // Vertex, ADC
+genai.NewClient(ctx, &genai.ClientConfig{APIKey: key, HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"}}) // Gemini API
+genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: p, Location: l})           // Vertex, ADC
 ```
 
 ### Where it differs from Anthropic
@@ -461,8 +461,9 @@ genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project
   as `truncated_stream`. `APIError` exposes no headers, so
   `Retry-After` is synthesized from a `google.rpc.RetryInfo` in
   `Details` when one is present.
-  `finishMessage` reaches the SDK only on Vertex AI; the Gemini API
-  converter drops it, so model errors carry a generic message there.
+  A model error's message is the candidate's `finishMessage`, on both
+  backends since genai v1.81, or a generic one that names the finish
+  reason when Gemini sends none.
 - `Describe` (`openresponses.Describer`) reads `models.get`:
   `inputTokenLimit`, `outputTokenLimit` and `thinking`, with efforts
   `["none"]` when not thinking. On Vertex AI it returns the source

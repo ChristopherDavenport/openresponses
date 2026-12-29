@@ -21,8 +21,8 @@ endpoints or credentials. The Gemini API and Vertex AI differ only in
 how the client is built:
 
 ```go
-client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: key})                                              // Gemini API
-client, err := genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: p, Location: l}) // Vertex AI
+client, err := genai.NewClient(ctx, &genai.ClientConfig{APIKey: key, HTTPOptions: genai.HTTPOptions{APIVersion: "v1beta"}}) // Gemini API
+client, err := genai.NewClient(ctx, &genai.ClientConfig{Backend: genai.BackendVertexAI, Project: p, Location: l})           // Vertex AI
 
 http.Handle("/v1/", openresponses.NewHandler(gemini.New(client)))
 ```
@@ -34,6 +34,13 @@ or the metadata server). The SDK reads `GOOGLE_API_KEY` or
 `GOOGLE_GENAI_USE_VERTEXAI` for any field left empty, so
 `genai.NewClient(ctx, &genai.ClientConfig{})` works from the environment
 alone.
+
+Name the API version for the Gemini API. The SDK's default there is `v1`
+since genai v1.78 (it was `v1beta`), which has no `-latest` aliases, lacks
+some preview models and serves none of the features that are in `v1beta`
+alone. `GOOGLE_GENAI_API_VERSION=v1beta` in the environment does the same
+for a client that names none. The adapter uses the client's version as it
+is. Vertex AI's default, `v1beta1`, has not changed.
 
 ## Reasoning effort
 

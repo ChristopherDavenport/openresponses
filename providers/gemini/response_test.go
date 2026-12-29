@@ -281,14 +281,19 @@ func TestStreamIncomplete(t *testing.T) {
 }
 
 func TestStreamModelError(t *testing.T) {
-	// finishMessage only reaches the SDK's Candidate on Vertex AI; the
-	// Gemini API converter drops it, so the generic message is expected.
-	_, err := streamtest.Run(context.Background(), newAdapter(t, sse(
-		`{"candidates":[{"content":{"parts":[{"text":"call("}],"role":"model"},"finishReason":"MALFORMED_FUNCTION_CALL","finishMessage":"bad call"}]}`)), hello())
-	wantErr(t, err, "malformed_function_call", "")
-	var oerr *openresponses.Error
-	if !errorsAs(err, &oerr) || oerr.Type != openresponses.ErrorTypeModelError || !strings.Contains(oerr.Message, "MALFORMED_FUNCTION_CALL") {
-		t.Fatalf("err = %v", err)
+	for _, tc := range []struct{ name, finish, want string }{
+		{"the model's own message", `"finishReason":"MALFORMED_FUNCTION_CALL","finishMessage":"bad call"`, "bad call"},
+		{"no message", `"finishReason":"MALFORMED_FUNCTION_CALL"`, "Gemini stopped generating: MALFORMED_FUNCTION_CALL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := streamtest.Run(context.Background(), newAdapter(t, sse(
+				`{"candidates":[{"content":{"parts":[{"text":"call("}],"role":"model"},`+tc.finish+`}]}`)), hello())
+			wantErr(t, err, "malformed_function_call", "")
+			var oerr *openresponses.Error
+			if !errorsAs(err, &oerr) || oerr.Type != openresponses.ErrorTypeModelError || oerr.Message != tc.want {
+				t.Fatalf("err = %v, want a model_error with message %q", err, tc.want)
+			}
+		})
 	}
 }
 
