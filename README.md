@@ -33,7 +33,7 @@ shared vocabulary of tool libraries that never open a socket; only the
 go get github.com/ChristopherDavenport/openresponses
 ```
 
-Requires Go 1.25. The library is pre-1.0: minor versions may change the
+Requires Go 1.26. The library is pre-1.0: minor versions may change the
 API, and [CHANGELOG.md](CHANGELOG.md) records every break.
 
 ## Client

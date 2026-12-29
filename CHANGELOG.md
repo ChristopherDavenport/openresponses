@@ -5,6 +5,14 @@ All user-visible changes to this library. The format follows
 uses [Semantic Versioning](https://semver.org/); before v1.0.0 minor
 versions may break the API.
 
+## Unreleased
+
+- **Breaking.** The module requires Go 1.26 (was 1.25), as
+  `github.com/coder/websocket` does from v1.8.17. A module that requires
+  this one has to declare Go 1.26 too.
+- Dependencies: `github.com/coder/websocket` v1.8.17 (was v1.8.15), which
+  the `websocket` package alone uses.
+
 ## v0.0.27 - 2026-12-18
 
 - New member `openresponses-experimental.is_error` on any

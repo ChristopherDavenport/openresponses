@@ -1,6 +1,6 @@
 module github.com/ChristopherDavenport/openresponses/conformance
 
-go 1.25.0
+go 1.26.0
 
 require (
 	github.com/ChristopherDavenport/openresponses v0.0.0

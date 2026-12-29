@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** The module requires Go 1.26 (was 1.25), as the root module
+  does now.
+
 ## v0.0.26 - 2026-12-17
 
 - A late output (`openresponses-experimental.late`, docs/extensions.md
